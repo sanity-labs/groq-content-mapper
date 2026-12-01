@@ -20,7 +20,7 @@
     "@changesets/cli": "^3.0.3",
     "knip": "^6.49.0",
     "oxfmt": "^0.81.0",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "typescript": "catalog:"
   },
