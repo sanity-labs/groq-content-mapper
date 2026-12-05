@@ -204,8 +204,8 @@ snapshots:
 					"version": "4.11.0",
 				},
 				"get-tsconfig": {
-					"specifier": "^4.14.4",
-					"version": "4.14.4",
+					"specifier": "^4.14.5",
+					"version": "4.14.5",
 				},
 				"picomatch": {
 					"specifier": "^4.0.7",
@@ -4830,8 +4830,8 @@ snapshots:
 			},
 		},
 
-		"get-tsconfig@4.14.4": {
-			"integrity": "sha512-4Iu8LtDLsJIvPG4IjvRK55uGLRk1AxQnGkdGI7IOUDIPqgrJ9ng6lNg3vd6536/i/SqNFIyzPxWge/VRshtSxg==",
+		"get-tsconfig@4.14.5": {
+			"integrity": "sha512-UwWsKQEj4xcsIHCqgU6QEeuPC34yKkcYx1P65CbdOZF+Av9lLanMlYvexwNT/ZFcKi9Is5w/GPUOfxWMFXvEQQ==",
 			"dependencies": {
 				"resolve-pkg-maps": "1.0.0",
 			},
