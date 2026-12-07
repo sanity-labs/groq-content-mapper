@@ -1,5 +1,11 @@
 # @sanity-labs/groq-content-mapper
 
+## 0.7.9
+
+### Patch Changes
+
+- [#163](https://github.com/sanity-labs/groq-content-mapper/pull/163) [`470a80b`](https://github.com/sanity-labs/groq-content-mapper/commit/470a80b219cbd9c6f6213396cd59e00f6b315114) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies.
+
 ## 0.7.8
 
 ### Patch Changes
