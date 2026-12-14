@@ -1,0 +1,18 @@
+name: 'Build wasm'
+description: 'Install the pinned Rust toolchain and wasm-bindgen-cli, test the crate, and rebuild packages/groq-content-mapper/wasm'
+
+runs:
+  using: composite
+  steps:
+    - run: rustup toolchain install
+      shell: bash
+      working-directory: packages/groq-content-mapper/rust
+    - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+      with:
+        tool: wasm-bindgen-cli@0.2.130
+    - run: cargo test
+      shell: bash
+      working-directory: packages/groq-content-mapper/rust
+    - run: ./scripts/build-wasm.sh
+      shell: bash
+      working-directory: packages/groq-content-mapper
