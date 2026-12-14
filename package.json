@@ -16,7 +16,7 @@
     "watch": "pnpm --filter @sanity-labs/groq-content-mapper watch"
   },
   "devDependencies": {
-    "@changesets/changelog-github": "^1.0.1",
+    "@changesets/changelog-github": "^2.0.1",
     "@changesets/cli": "^3.2.0",
     "knip": "^6.55.0",
     "oxfmt": "^0.83.0",
