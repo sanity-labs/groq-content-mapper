@@ -1,5 +1,11 @@
 # @sanity-labs/groq-content-mapper
 
+## 0.7.12
+
+### Patch Changes
+
+- [#173](https://github.com/sanity-labs/groq-content-mapper/pull/173) [`5ad2ef3`](https://github.com/sanity-labs/groq-content-mapper/commit/5ad2ef3d36b105e9ae7f47be7ddac9c030771662) Thanks [@stipsan](https://github.com/stipsan)! - Rebuild the published WebAssembly after Cargo.lock dependency bumps.
+
 ## 0.7.11
 
 ### Patch Changes
