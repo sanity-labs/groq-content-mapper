@@ -1,5 +1,6 @@
 //! What `@sanity-labs/groq-content-mapper` asks of GROQ's Rust parser, over wasm-bindgen. Each entry returns JSON; offsets in it are UTF-16 code units into the input,
 //! which is what JavaScript strings index by.
+//!
 
 use groq_parser::ast::{Expr, FunctionDefinition, Token};
 use groq_parser::parser::{ParseError, Parser, ParserConfig};
