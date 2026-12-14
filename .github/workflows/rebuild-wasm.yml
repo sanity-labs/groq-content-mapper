@@ -1,0 +1,101 @@
+name: Rebuild wasm
+
+on:
+  pull_request:
+    paths:
+      - packages/groq-content-mapper/rust/Cargo.lock
+      - packages/groq-content-mapper/rust/Cargo.toml
+      - packages/groq-content-mapper/rust/src/**
+      - packages/groq-content-mapper/rust/rust-toolchain.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          app-id: ${{ secrets.ECOSPARK_APP_ID }}
+          private-key: ${{ secrets.ECOSPARK_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Skip if HEAD was committed by this workflow
+        id: guard
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          email=$(git log -1 --pretty='%ae')
+          body=$(git log -1 --pretty='%B')
+          if printf '%s' "$body" | grep -Fq '[rebuild-wasm]' && printf '%s' "$email" | grep -Fq "${APP_SLUG}[bot]"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "HEAD is already a rebuild-wasm commit; nothing to do."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.guard.outputs.skip != 'true'
+        uses: ./.github/actions/build-wasm
+
+      - name: Detect wasm drift
+        id: drift
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          if git diff --quiet -- packages/groq-content-mapper/wasm; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "wasm/ matches the rebuild; nothing to commit."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check whether the PR already has a changeset
+        id: changeset
+        if: steps.drift.outputs.changed == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          if [ -n "$(git diff --name-only --diff-filter=A "$base" HEAD -- '.changeset/*.md')" ]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "The PR already has a changeset."
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.changeset.outputs.needed == 'true'
+        uses: ./.github/actions/setup
+
+      - name: Add a patch changeset for the rebuilt wasm
+        if: steps.changeset.outputs.needed == 'true'
+        run: |
+          pnpm change @sanity-labs/groq-content-mapper --bump patch \
+            --summary 'Rebuild the published WebAssembly after Rust source or dependency changes.'
+          pnpm exec oxfmt .changeset
+
+      - name: Commit and push rebuilt wasm
+        if: steps.drift.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          HEAD_REF: ${{ github.head_ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          user_id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git add packages/groq-content-mapper/wasm .changeset
+          git commit -m 'chore: rebuild wasm' -m '[rebuild-wasm]'
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:$HEAD_REF"
