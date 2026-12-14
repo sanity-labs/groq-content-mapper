@@ -1,5 +1,11 @@
 # @sanity-labs/groq-content-mapper
 
+## 0.7.13
+
+### Patch Changes
+
+- [#177](https://github.com/sanity-labs/groq-content-mapper/pull/177) [`0e64939`](https://github.com/sanity-labs/groq-content-mapper/commit/0e6493980c807f8f43f1f36a53268f807c83a45f) Thanks [@stipsan](https://github.com/stipsan)! - Rebuild the published WebAssembly for the Rust 1.100.1 toolchain pin.
+
 ## 0.7.12
 
 ### Patch Changes
