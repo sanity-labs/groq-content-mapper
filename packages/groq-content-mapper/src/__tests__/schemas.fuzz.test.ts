@@ -58,8 +58,8 @@ function at(input: unknown, path: (number | string)[]): {exists: boolean; value:
 describe('parseGroqFilesOptions, fuzzed', () => {
   test(
     'never throws, and every issue is a sentence about a place in the input',
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(anyOptions, (input) => {
           const {issues} = parseGroqFilesOptions(input)
           for (const {message, path} of issues) {
@@ -79,8 +79,8 @@ describe('parseGroqFilesOptions, fuzzed', () => {
 
   test(
     'keeps what is well-formed: the kept options parse cleanly and as themselves',
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(anyOptions, (input) => {
           const {issues, options} = parseGroqFilesOptions(input)
           const again = parseGroqFilesOptions(options)
@@ -134,7 +134,7 @@ describe('schemaFor, fuzzed', () => {
     'a file gets the schema of the deepest folder that contains it, else the fallback',
     async () => {
       await fc.assert(
-        fc.asyncProperty(
+        fc.property(
           fc.array(
             fc.array(
               fc.oneof(

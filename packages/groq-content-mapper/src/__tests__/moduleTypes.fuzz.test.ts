@@ -143,7 +143,7 @@ const schemaWithQuery = fc.uniqueArray(typeName, {maxLength: 5, minLength: 1}).c
 test(
   'every generated module type-checks with strict TypeScript',
   async () => {
-    const cases = fc.sample(schemaWithQuery, {
+    const cases = await fc.sample(schemaWithQuery, {
       numRuns: fuzzOptions().numRuns,
       seed: fuzzOptions().seed,
     })

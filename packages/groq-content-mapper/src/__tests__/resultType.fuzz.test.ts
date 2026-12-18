@@ -71,7 +71,7 @@ describe('typeEvaluate, fuzzed', () => {
     'what a query returns for a conforming dataset has the type the module exports',
     async () => {
       await fc.assert(
-        fc.asyncProperty(groqQuery, dataset, async (query, docs) => {
+        fc.property(groqQuery, dataset, async (query, docs) => {
           const ast = safeParseQuery(query)
           fc.pre(!hitsKnownTypeGap(ast))
           const type = typeEvaluate(ast, schema)
@@ -89,8 +89,8 @@ describe('typeEvaluate, fuzzed', () => {
     FUZZ_TIMEOUT,
   )
 
-  test('the same query gets the same module, whatever was typed before it', () => {
-    const queries = fc.sample(groqQuery, {numRuns: 50, seed: 1})
+  test('the same query gets the same module, whatever was typed before it', async () => {
+    const queries = await fc.sample(groqQuery, {numRuns: 50, seed: 1})
     const first = queries.map((query) => generate(query))
     expect(queries.toReversed().map((query) => generate(query))).toEqual(first.toReversed())
   })
