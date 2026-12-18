@@ -1,5 +1,11 @@
 # @sanity-labs/groq-content-mapper
 
+## 0.8.0
+
+### Minor Changes
+
+- [#203](https://github.com/sanity-labs/groq-content-mapper/pull/203) [`4fe5504`](https://github.com/sanity-labs/groq-content-mapper/commit/4fe5504db5a249dcd6857d397c7003e59c062035) Thanks [@stipsan](https://github.com/stipsan)! - Declare `.groq` in the package's `typescript.contentMapper` manifest, so a `tsconfig.json` entry needs only `package` and `options`: `{"package": "@sanity-labs/groq-content-mapper", "options": {"schema": "./schema.json"}}`. An `extensions` array in the entry still replaces the default. Type a `.groq` file as a `.ts` module instead of `.mts`, so it takes the format of its package: a CommonJS package no longer fails with TS18125 on every `.groq` file, and no longer needs `"type": "module"`. In an ES module package nothing changes.
+
 ## 0.7.16
 
 ### Patch Changes
