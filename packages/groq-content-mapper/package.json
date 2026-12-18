@@ -71,7 +71,7 @@
     "publint": "^0.3.25",
     "tsdown": "^0.23.10",
     "typescript": "catalog:",
-    "typescript-7.1": "npm:typescript@7.1.0-beta",
+    "typescript-7.1": "npm:typescript@7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2",
     "webpack": "^5.113.0"
@@ -82,6 +82,9 @@
       "exec": [
         "node",
         "dist/bin/contentMapper.js"
+      ],
+      "extensions": [
+        ".groq"
       ]
     }
   },

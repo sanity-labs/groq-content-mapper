@@ -4,7 +4,7 @@ Typed `.groq` file imports for TypeScript 7.1 and later. A query kept in its own
 
 ## Requirements
 
-- **TypeScript 7.1 or later.** Content mappers do not exist in earlier versions. 7.1 is currently a beta: `npm install -D typescript@beta`.
+- **TypeScript 7.1 or later.** Content mappers do not exist in earlier versions.
 - **Node.js 22.18 or later on Node 22, or 24.11 or later.** On Node 26.5 and later, run `.groq` imports with `--experimental-import-text`, or with the preload below. On earlier Node, run `node --import @sanity-labs/groq-content-mapper/register`.
 - **Type-check with `tsc --runExternalCode`.** Without that flag the mapper does not run, and `.groq` imports are not typed.
 
@@ -136,7 +136,7 @@ export function PostList(props: {posts: QueryResponse}) {}
 ## Setup
 
 ```sh
-npm install -D @sanity-labs/groq-content-mapper typescript@beta
+npm install -D @sanity-labs/groq-content-mapper typescript
 ```
 
 If the app runs `.groq` imports on Node through the preload (rather than as a bundle), install the package as a regular dependency instead.
@@ -154,12 +154,15 @@ npx sanity schema extract
   "contentMappers": [
     {
       "package": "@sanity-labs/groq-content-mapper",
-      "extensions": [".groq"],
       "options": {"schema": "./schema.json"},
     },
   ],
 }
 ```
+
+The package declares `.groq` as the extension it maps, so the entry needs no `extensions`. An `extensions` array in the entry replaces that: `"extensions": [".sanity.groq"]` types only the files named that way. The [loaders](#running-the-imports) still handle every file ending in `.groq`, so with an extension that does not, an import type-checks but has nothing to run it.
+
+The project's package.json `type` does not matter. In a CommonJS package an import is typed as a CommonJS module, as a `.ts` file next to the query would be, and in an ES module package as an ES module.
 
 Type-check with the `tsc --noEmit --runExternalCode` script above. The schema file is watched, so extracting it again retypes the imports. A query that does not parse, or a missing schema, still resolves: the unknown parts are `unknown`, and the diagnostic says why. A GROQ syntax error is reported on the `.groq` file as `error groq2`.
 
@@ -186,7 +189,6 @@ A codebase that queries more than one project or dataset has one schema per fold
   "contentMappers": [
     {
       "package": "@sanity-labs/groq-content-mapper",
-      "extensions": [".groq"],
       "options": {
         "schemas": [
           {"include": "src/queries/blog", "schema": "schemas/blog.json"},
@@ -239,7 +241,6 @@ fn image::field($image) = $image{crop, hotspot, "asset": image::asset(asset)};
   "contentMappers": [
     {
       "package": "@sanity-labs/groq-content-mapper",
-      "extensions": [".groq"],
       "options": {"schema": "./schema.json", "functions": ["groq/*.groq"]},
     },
   ],
@@ -397,6 +398,7 @@ export default {
 - A comparison against `^` inside a filter or `[]{...}` over non-object elements, such as `tags[@ == ^.title]`, types its placeholder as `unknown`.
 - `include` has no negated globs: `!legacy` is the folder named `!legacy`. Use a deeper entry to give a subfolder another schema.
 - A file added where a `functions` glob would match it is picked up when the project is next opened, as by restarting `tsc --watch` or the editor's TypeScript server. Changes to files already matched are picked up at once.
+- TypeScript types a `.groq` file in the format of its package, so in a CommonJS package an `.mts` file that imports one sees a CommonJS module: its default import is typed as the module object, not the query. Import queries from `.ts` or `.cts` files there, or set `"type": "module"`.
 
 ## License
 

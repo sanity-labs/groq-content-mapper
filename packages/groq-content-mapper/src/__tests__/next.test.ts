@@ -46,7 +46,6 @@ async function app(main: string): Promise<string> {
       },
       contentMappers: [
         {
-          extensions: ['.groq'],
           options: {schema: './schema.json'},
           package: '@sanity-labs/groq-content-mapper',
         },
@@ -77,7 +76,6 @@ describe('withGroqFiles', () => {
       JSON.stringify({
         contentMappers: [
           {
-            extensions: ['.groq'],
             options: {functions: 'lib/*.groq', schema: './schema.json'},
             package: '@sanity-labs/groq-content-mapper',
           },

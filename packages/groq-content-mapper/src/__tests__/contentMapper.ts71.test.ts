@@ -18,7 +18,8 @@ import {
 // Drives the built mapper, `dist/bin/contentMapper.js`, through a real TypeScript 7.1 `tsc`.
 // `pnpm test` builds first; run `pnpm build` before running this file on its own.
 const MAPPER = join(PACKAGE_ROOT, 'dist', 'bin', 'contentMapper.js')
-const ENTRY = {extensions: ['.groq'], package: '@sanity-labs/groq-content-mapper'}
+// No `extensions`: the package's manifest declares `.groq`.
+const ENTRY = {package: '@sanity-labs/groq-content-mapper'}
 
 const SHOP_SCHEMA = JSON.stringify([
   {
@@ -86,6 +87,61 @@ describe('TypeScript 7.1 content mapper', () => {
 
     expect(await runTsc71(dir)).toBe('')
   }, 120_000)
+
+  test('declares .groq in its package.json, which an `extensions` array in the entry replaces', async () => {
+    const manifest = JSON.parse(await readFile(join(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
+      typescript: {contentMapper: {extensions: string[]}}
+    }
+    expect(manifest.typescript.contentMapper.extensions).toEqual(['.groq'])
+
+    const dir = await setup()
+    await writeExampleProject(dir)
+    await cp(join(dir, 'queries', 'posts.groq'), join(dir, 'queries', 'posts.sanity.groq'))
+    await writeFile(
+      join(dir, 'check.ts'),
+      "import posts from './queries/posts.sanity.groq'\n\nexport const text: string = posts\n",
+    )
+    const options = {schema: './schema.json'}
+    await writeFile(
+      join(dir, 'tsconfig.json'),
+      exampleTsconfig({contentMappers: [{...ENTRY, extensions: ['.sanity.groq'], options}]}),
+    )
+    expect(await runTsc71(dir)).toBe('')
+
+    // `.groq` is no longer mapped once the entry names other extensions.
+    await writeFile(
+      join(dir, 'check.ts'),
+      "import posts from './queries/posts.groq'\n\nexport const text: string = posts\n",
+    )
+    await expect(runTsc71(dir)).rejects.toThrow(/check\.ts\(1,19\): error TS2307/)
+
+    await writeFile(
+      join(dir, 'tsconfig.json'),
+      exampleTsconfig({contentMappers: [{...ENTRY, extensions: ['.groq'], options}]}),
+    )
+    expect(await runTsc71(dir)).toBe('')
+  }, 120_000)
+
+  test.each([
+    {module: 'NodeNext', moduleResolution: 'NodeNext'},
+    {module: 'Preserve', moduleResolution: 'Bundler'},
+  ])(
+    'type-checks the example in a CommonJS package, with module $module',
+    async (compilerOptions) => {
+      const dir = await setup()
+      await writeExampleProject(dir, {commonjs: true})
+      await writeFile(
+        join(dir, 'tsconfig.json'),
+        exampleTsconfig({
+          compilerOptions,
+          contentMappers: [{...ENTRY, options: {schema: './schema.json'}}],
+        }),
+      )
+
+      expect(await runTsc71(dir)).toBe('')
+    },
+    120_000,
+  )
 
   test('shows the query as written on its own lines when the import is hovered', async () => {
     const dir = await setup()
