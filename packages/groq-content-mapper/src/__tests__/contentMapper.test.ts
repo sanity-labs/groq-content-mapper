@@ -123,7 +123,7 @@ describe('ContentMapper', () => {
     expect(opened.optionDiagnostics).toBeUndefined()
     expect(opened.watchedFiles).toEqual([join(dir, 'schema.json')])
     const transformed = responses[2]?.result as Transformed
-    expect(transformed.extension).toBe('.mts')
+    expect(transformed.extension).toBe('.ts')
     expect(transformed.diagnostics).toBeUndefined()
     expect(transformed.text).toContain('// Source: src/postBySlug.groq')
     expect(transformed.text).toContain('slug: string;')
@@ -140,7 +140,7 @@ describe('ContentMapper', () => {
     await expect(
       mapper.handle('initialize', {positionEncodings: ['utf-16'], protocolVersion: 2}),
     ).rejects.toMatchObject({code: -32_602, message: expect.stringContaining('version 1')})
-    // The 7.1 beta sends no version and ignores the one answered.
+    // TypeScript 7.1 sends no version and ignores the one answered.
     await expect(mapper.handle('initialize', {positionEncodings: ['utf-16']})).resolves.toEqual({
       diagnosticSource: DIAGNOSTIC_SOURCE,
       positionEncoding: 'utf-16',

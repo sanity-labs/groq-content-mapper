@@ -70,7 +70,7 @@ async function functionsProject(minify?: unknown): Promise<{directory: string; e
   await writeFile(
     join(directory, 'tsconfig.json'),
     // JSONC, as a tsconfig may be.
-    `{\n  // The content mapper's entry.\n  "contentMappers": [{"package": "@sanity-labs/groq-content-mapper", "extensions": [".groq"], "options": ${options}}],\n}\n`,
+    `{\n  // The content mapper's entry.\n  "contentMappers": [{"package": "@sanity-labs/groq-content-mapper", "options": ${options}}],\n}\n`,
   )
   await writeFile(
     join(directory, 'main.mjs'),

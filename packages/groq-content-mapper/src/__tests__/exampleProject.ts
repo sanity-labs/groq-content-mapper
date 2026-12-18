@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 export const PACKAGE_ROOT = join(here, '../..')
 export const FIXTURES = join(here, 'fixtures')
-/** TypeScript 7.1, the first release with content mappers, installed as `typescript-7.1`. */
+/** TypeScript 7.1.2, installed as `typescript-7.1`. 7.1 is the first release with content mappers. */
 export const TYPESCRIPT_7_1 = dirname(
   require.resolve('typescript-7.1/package.json', {paths: [PACKAGE_ROOT]}),
 )
@@ -21,12 +21,16 @@ export const TYPESCRIPT_7_1 = dirname(
 /**
  * Writes the example project: the fixture schema, the `.groq` queries, and `check.ts`, a file
  * of type assertions that fails to compile when inference regresses. The caller adds the
- * tsconfig that registers the content mapper.
+ * tsconfig that registers the content mapper. With `commonjs`, the package.json has no
+ * `"type": "module"`, so the project is CommonJS.
  */
-export async function writeExampleProject(directory: string): Promise<void> {
+export async function writeExampleProject(
+  directory: string,
+  {commonjs = false}: {commonjs?: boolean} = {},
+): Promise<void> {
   await cp(join(FIXTURES, 'schema.json'), join(directory, 'schema.json'))
   await cp(join(FIXTURES, 'queries'), join(directory, 'queries'), {recursive: true})
-  await writeFile(join(directory, 'package.json'), '{"type": "module"}\n')
+  await writeFile(join(directory, 'package.json'), commonjs ? '{}\n' : '{"type": "module"}\n')
   // The file as checked out, so a CRLF checkout on Windows reads `\r\n`.
   const postsText = await readFile(join(FIXTURES, 'queries', 'posts.groq'), 'utf8')
   await writeFile(join(directory, 'check.ts'), checkSource(postsText, minifyGroq(postsText)))
@@ -63,7 +67,11 @@ export async function linkPackage(directory: string): Promise<void> {
 }
 
 /** A tsconfig for the example project, with the given `contentMappers` entries. */
-export function exampleTsconfig(options: {contentMappers: unknown[]; files?: string[]}): string {
+export function exampleTsconfig(options: {
+  compilerOptions?: Record<string, unknown>
+  contentMappers: unknown[]
+  files?: string[]
+}): string {
   return JSON.stringify(
     {
       compilerOptions: {
@@ -74,6 +82,7 @@ export function exampleTsconfig(options: {contentMappers: unknown[]; files?: str
         strict: true,
         target: 'ES2023',
         types: [],
+        ...options.compilerOptions,
       },
       contentMappers: options.contentMappers,
       files: options.files ?? ['check.ts'],

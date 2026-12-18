@@ -28,7 +28,7 @@ export const DIAGNOSTIC_SOURCE = 'groq'
 /** The code of every option diagnostic: the message says what is wrong. */
 const INVALID_OPTION = 1
 
-/** The protocol version this mapper speaks. The 7.1 beta does not send one; later hosts do. */
+/** The protocol version this mapper speaks. TypeScript 7.1 neither sends one nor reads it. */
 const PROTOCOL_VERSION = 1
 
 /**
@@ -55,9 +55,15 @@ interface OptionDiagnostic {
   path: (number | string)[]
 }
 
+/**
+ * `.ts`: the module takes the format of the nearest package.json, as the `.d.groq.ts` declaration
+ * TypeScript checks it against does. A fixed `.mts` or `.cts` fails with TS18125 in a package of
+ * the other format.
+ */
+const VIRTUAL_EXTENSION = '.ts'
+
 interface TransformResult {
-  /** `.mts`: the module is an ES module whatever the nearest package.json says, as every loader evaluates it. */
-  extension: '.mts'
+  extension: typeof VIRTUAL_EXTENSION
   text: string
 
   diagnostics?: GroqFileDiagnostic[]
@@ -95,15 +101,17 @@ const closeProjectParams = v.looseObject({projectHandle: v.string()})
  * ```jsonc
  * {
  *   "contentMappers": [
- *     {"package": "@sanity-labs/groq-content-mapper", "extensions": [".groq"], "options": {"schema": "./schema.json"}}
+ *     {"package": "@sanity-labs/groq-content-mapper", "options": {"schema": "./schema.json"}}
  *   ]
  * }
  * ```
  *
- * The tsconfig is the only place the mapper is configured. `options` is a `GroqFilesOptions`
- * object: `schema`, the file `sanity schema extract` writes, or `schemas`, one such file per
- * folder for a codebase that queries more than one project or dataset. The mapper declares
- * `dynamicConfig`, so every schema is watched and the project is reopened when one changes.
+ * That field declares `.groq` as the extension it handles; an `extensions` array in the entry
+ * replaces it. The tsconfig is the only place the mapper is configured. `options` is a
+ * `GroqFilesOptions` object: `schema`, the file `sanity schema extract` writes, or `schemas`,
+ * one such file per folder for a codebase that queries more than one project or dataset. The
+ * mapper declares `dynamicConfig`, so every schema is watched and the project is reopened when
+ * one changes.
  *
  * One instance serves any number of projects, each under the handle TypeScript assigns it.
  * @beta
@@ -233,7 +241,7 @@ export class ContentMapper {
             start: 0,
           },
         ],
-        extension: '.mts',
+        extension: VIRTUAL_EXTENSION,
         text: code,
       }
     }
@@ -259,7 +267,7 @@ export class ContentMapper {
     }
     return {
       ...(diagnostics.length > 0 ? {diagnostics} : {}),
-      extension: '.mts',
+      extension: VIRTUAL_EXTENSION,
       text: code,
     }
   }
