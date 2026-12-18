@@ -52,8 +52,8 @@
     "watch": "tsdown --watch"
   },
   "dependencies": {
-    "@babel/generator": "^8.1.7",
-    "@babel/types": "^8.1.6",
+    "@babel/generator": "^8.1.8",
+    "@babel/types": "^8.1.8",
     "@sanity/codegen": "8.3.6",
     "get-tsconfig": "catalog:",
     "groq-js": "^2.0.4",
