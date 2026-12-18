@@ -1,6 +1,6 @@
 {
   "name": "@sanity-labs/groq-content-mapper",
-  "version": "0.7.14",
+  "version": "0.7.16",
   "description": "Typed .groq file imports for TypeScript 7.1, from your Sanity schema",
   "keywords": [
     "content-mapper",
@@ -52,8 +52,8 @@
     "watch": "tsdown --watch"
   },
   "dependencies": {
-    "@babel/generator": "^8.1.7",
-    "@babel/types": "^8.1.6",
+    "@babel/generator": "^8.1.8",
+    "@babel/types": "^8.1.8",
     "@sanity/codegen": "8.3.6",
     "get-tsconfig": "catalog:",
     "groq-js": "^2.0.4",
@@ -72,7 +72,7 @@
     "tsdown": "^0.23.10",
     "typescript": "catalog:",
     "typescript-7.1": "npm:typescript@7.1.2",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2",
     "webpack": "^5.113.0"
   },
