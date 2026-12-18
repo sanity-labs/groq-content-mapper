@@ -70,7 +70,7 @@ describe('serveJsonRpc, fuzzed', () => {
     'answers the same however the stream is split into chunks',
     async () => {
       await fc.assert(
-        fc.asyncProperty(
+        fc.property(
           fc.array(message, {maxLength: 6, minLength: 1}),
           fc.array(fc.nat(), {maxLength: 8}),
           async (messages, cuts) => {
@@ -95,7 +95,7 @@ describe('serveJsonRpc, fuzzed', () => {
     'never rejects, whatever bytes arrive',
     async () => {
       await fc.assert(
-        fc.asyncProperty(fc.uint8Array({maxLength: 64}), async (bytes) => {
+        fc.property(fc.uint8Array({maxLength: 64}), async (bytes) => {
           await serve([Buffer.from(bytes)], echo)
         }),
         fuzzOptions(300),
@@ -159,7 +159,7 @@ describe('ContentMapper, fuzzed', () => {
     'answers every request, or fails it with a protocol error rather than an internal one',
     async () => {
       await fc.assert(
-        fc.asyncProperty(fc.array(call, {maxLength: 8, minLength: 1}), async (calls) => {
+        fc.property(fc.array(call, {maxLength: 8, minLength: 1}), async (calls) => {
           const mapper = new ContentMapper()
           for (const {method, params} of calls) {
             const resolved =

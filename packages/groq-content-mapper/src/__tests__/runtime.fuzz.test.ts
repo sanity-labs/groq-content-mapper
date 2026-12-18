@@ -37,8 +37,8 @@ let files = 0
 describe('the Node load hook and the Vite plugin', () => {
   test(
     'loads a .groq file whatever its folder and file are named',
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(
           fc.array(segment, {maxLength: 3}),
           segment,

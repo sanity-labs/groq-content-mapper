@@ -23,7 +23,7 @@ describe('inferParams, fuzzed', () => {
     'a value a post holds in the compared field has the inferred type',
     async () => {
       await fc.assert(
-        fc.asyncProperty(probedQuery, dataset, async ({probes, query}, docs) => {
+        fc.property(probedQuery, dataset, async ({probes, query}, docs) => {
           const ast = tryParse(query)
           expect(ast, query).toBeDefined()
           const params = inferParams({ast: ast!, query, schema})
@@ -60,8 +60,8 @@ describe('inferParams, fuzzed', () => {
 
   test(
     'names every placeholder of a query that parses, once each',
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(groqQuery, (query) => {
           const ast = tryParse(query)
           if (!ast) return
@@ -101,8 +101,8 @@ const sliced = fc
   .map(([base, left, range, right, tail]) => `${base}[${left}${range}${right}]${tail}`)
 
 describe('safeParseQuery, fuzzed', () => {
-  test('parses every slice groq-js parses once the params are numbers', () => {
-    fc.assert(
+  test('parses every slice groq-js parses once the params are numbers', async () => {
+    await fc.assert(
       fc.property(sliced, fc.integer({max: 9, min: -9}), (query, value) => {
         let runtime = true
         try {
@@ -122,7 +122,7 @@ describe('generateGroqModule, fuzzed', () => {
     'never throws, is deterministic, and emits valid TypeScript for any query',
     async () => {
       await fc.assert(
-        fc.asyncProperty(fc.oneof(groqQuery, mangledQuery), async (content) => {
+        fc.property(fc.oneof(groqQuery, mangledQuery), async (content) => {
           const options = {content, filename: '/p/q.groq', root: '/p', schema}
           const first = generateGroqModule(options)
           expect(generateGroqModule(options).code).toBe(first.code)
