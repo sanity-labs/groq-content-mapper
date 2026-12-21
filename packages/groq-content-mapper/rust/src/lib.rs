@@ -182,7 +182,7 @@ struct KeyWalker<'a> {
     source: &'a str,
     functions: &'a [FunctionDefinition],
     /// The definitions being walked through, so a recursive one is walked once.
-    expanding: Vec<&'a str>,
+    expanding: Vec<(&'a str, &'a str)>,
     keys: Vec<Key>,
 }
 
@@ -295,19 +295,21 @@ impl<'a> KeyWalker<'a> {
         });
     }
 
+    /// A defined function's body goes before its arguments, so the keys it returns are written
+    /// first at the path and win over a key an argument happens to share it with.
     fn call(&mut self, call: &'a FunctionCall, path: &mut Vec<String>) {
-        self.exprs(&call.arguments, path);
         let defined = self.functions.iter().find(|function| {
             function.id.namespace == call.namespace && function.id.name == call.name
         });
         if let Some(function) = defined {
-            let name = function.id.name.as_str();
-            if !self.expanding.contains(&name) {
-                self.expanding.push(name);
+            let id = (function.id.namespace.as_str(), function.id.name.as_str());
+            if !self.expanding.contains(&id) {
+                self.expanding.push(id);
                 self.expr(&function.body, path);
                 self.expanding.pop();
             }
         }
+        self.exprs(&call.arguments, path);
     }
 }
 
@@ -975,6 +977,37 @@ mod tests {
             ]
         );
         assert_eq!(spans("*["), "null");
+    }
+
+    #[test]
+    fn spans_through_functions_sharing_a_local_name() {
+        let query = "fn author::card($a) = $a{name};\nfn post::card($p) = $p{title, \"by\": author::card(author)};\n*[0]{\"card\": post::card(@{\"title\": 1})}";
+        let out: serde_json::Value = serde_json::from_str(&spans(query)).unwrap();
+        let keys: Vec<(String, usize)> = out["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| {
+                let path: Vec<&str> = key["path"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap())
+                    .collect();
+                (path.join("."), key["start"].as_u64().unwrap() as usize)
+            })
+            .collect();
+        let at = |needle: &str| query.find(needle).unwrap();
+        assert_eq!(
+            keys,
+            vec![
+                ("card".to_string(), at("\"card\"")),
+                ("card.title".to_string(), at("title,")),
+                ("card.by".to_string(), at("\"by\"")),
+                ("card.by.name".to_string(), at("name}")),
+                ("card.title".to_string(), at("\"title\": 1")),
+            ]
+        );
     }
 
     #[test]
