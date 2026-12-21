@@ -1,9 +1,18 @@
+import {generate} from '@babel/generator'
 import * as t from '@babel/types'
 import {GroqSyntaxError, type SchemaType, typeEvaluate} from 'groq-js'
+import {
+  MappedCodeBuilder,
+  type PositionEncoding,
+  SpanMapFeature,
+  type SpanMapping,
+} from 'ts-content-mapper'
 
 import {type ExprNode} from './groqAst.js'
+import {type QueryKey, type QuerySpan, type QuerySpans, parseSpans} from './groqParser.js'
 import {
   ARRAY_OF,
+  encodeSpan,
   generateCode,
   getMessage,
   getUniqueIdentifierForName,
@@ -36,6 +45,15 @@ const RECORD = 'Record'
 const MODULE_NAMES = new Set(['query', QUERY_PARAMS, QUERY_RESPONSE, RECORD])
 
 /**
+ * What TypeScript does with a shorthand key or a param through its mapping. Renaming one would
+ * change what the query reads, so it is left out.
+ */
+const NAVIGATION = SpanMapFeature.All & ~SpanMapFeature.Rename
+
+/** What TypeScript does with the module's exports through their anchor at the file's start. */
+const ANCHOR = SpanMapFeature.Definition | SpanMapFeature.References
+
+/**
  * Why a `.groq` file could not be typed, or not entirely. Reported by the content mapper with
  * `groq` as the diagnostic source, so an editor shows `groq2` for a syntax error.
  * @beta
@@ -58,7 +76,8 @@ export type GroqFileDiagnosticCode =
   (typeof GroqFileDiagnosticCode)[keyof typeof GroqFileDiagnosticCode]
 
 /**
- * A problem with a `.groq` file. Positions are UTF-16 offsets into the file's content.
+ * A problem with a `.groq` file. Positions are offsets into the file's content, in the module's
+ * position encoding.
  * @beta
  */
 export interface GroqFileDiagnostic {
@@ -82,11 +101,20 @@ export interface GroqModule {
    * as its response and accepts any params, so the import keeps resolving.
    */
   diagnostics: GroqFileDiagnostic[]
+  /**
+   * Where `code` stands for the file's content, for TypeScript to show hovers, definitions,
+   * references and errors in the `.groq` file: the keys of `QueryResponse` at the keys the query
+   * writes, the keys of `QueryParams` at the first use of each param, and the module's exports
+   * at the file's start.
+   */
+  mappings: SpanMapping[]
   /** The string the default export is typed as: `query` as written, never minified. */
   query: string
 }
 
 export interface RenderGroqModuleOptions {
+  /** The `.groq` file's content, which mapped positions are in. */
+  content: string
   /** The `.groq` file, for the `// Source:` comment. */
   filename: string
   /** Notes written as comments at the top of the module. */
@@ -95,11 +123,15 @@ export interface RenderGroqModuleOptions {
 
   /** The params object type. Absent when the query could not be parsed. */
   params?: t.TSType
+  /** How mapped positions count. Defaults to `utf-16`. */
+  positionEncoding?: PositionEncoding
   /** The result type, with the schema types it refers to. Absent when the query could not be typed. */
   result?: {schemaTypes: SchemaTypes; tsType: t.TSType}
   root?: string
   /** The schema file, for the `// Schema:` comment. */
   schemaPath?: string
+  /** Where `content` writes its keys and params. Without them, only the exports are mapped. */
+  spans?: QuerySpans
 }
 
 /**
@@ -113,6 +145,11 @@ export interface GenerateGroqModuleOptions {
   filename: string
   schema: SchemaType
 
+  /**
+   * How positions in `diagnostics` and `mappings` count: in UTF-16 code units, as JavaScript
+   * indexes strings, or in UTF-8 bytes. Defaults to `utf-16`.
+   */
+  positionEncoding?: PositionEncoding
   /**
    * The query the default export is typed as, when the loaders deliver more than the file:
    * `content` with custom function definitions prepended, each as written in its own file.
@@ -154,32 +191,49 @@ export interface GenerateGroqModuleOptions {
  *
  * A file that cannot be typed still yields a complete module, with `unknown` for what could
  * not be inferred, plus a diagnostic saying why. The schema's type aliases are computed once
- * per schema object.
+ * per schema object. The module's `mappings` tie its keys and params to the file, so an editor
+ * shows their types, definitions and references in the query.
  * @beta
  */
 export function generateGroqModule(options: GenerateGroqModuleOptions): GroqModule {
-  const {content, filename, query = content, root, schema, schemaPath} = options
+  const {
+    content,
+    filename,
+    positionEncoding = 'utf-16',
+    query = content,
+    root,
+    schema,
+    schemaPath,
+  } = options
   /** Where `content` starts in `query`: positions in the query are reported in the file. */
   const offset = query.length - content.length
-  const diagnostics: GroqFileDiagnostic[] = []
+  /** The problems found, spanning `[start, end)` of `content` as string indices. */
+  const problems: {
+    code: GroqFileDiagnosticCode
+    end: number
+    messageText: string
+    start: number
+  }[] = []
   const notes: string[] = []
-  const report = (
-    code: GroqFileDiagnosticCode,
-    messageText: string,
-    start: number,
-    length: number,
-  ) => {
-    const from = Math.min(start, content.length)
-    diagnostics.push({
-      code,
-      length: Math.min(length, content.length - from),
-      messageText,
-      start: from,
-    })
-  }
-  const render = (parts: Pick<RenderGroqModuleOptions, 'params' | 'result'>): GroqModule => ({
-    ...renderGroqModule({filename, notes, query, root, schemaPath, ...parts}),
-    diagnostics,
+  const report = (code: GroqFileDiagnosticCode, messageText: string, start: number, end: number) =>
+    problems.push({code, end, messageText, start})
+  const render = (
+    parts: Pick<RenderGroqModuleOptions, 'params' | 'result' | 'spans'>,
+  ): GroqModule => ({
+    ...renderGroqModule({
+      content,
+      filename,
+      notes,
+      positionEncoding,
+      query,
+      root,
+      schemaPath,
+      ...parts,
+    }),
+    diagnostics: problems.map(({code, end, messageText, start}) => {
+      const encoded = encodeSpan(content, start, end, positionEncoding)
+      return {code, length: encoded.length, messageText, start: encoded.start}
+    }),
     query,
   })
 
@@ -188,17 +242,20 @@ export function generateGroqModule(options: GenerateGroqModuleOptions): GroqModu
     return render({})
   }
 
+  const spans = parseSpans(content)
   let ast: ReturnType<typeof safeParseQuery>
   try {
     ast = safeParseQuery(query)
   } catch (error) {
     if (!(error instanceof GroqSyntaxError)) {
-      report(GroqFileDiagnosticCode.SyntaxError, getMessage(error), 0, 1)
-      return render({})
+      const message = getMessage(error)
+      const [start, end] = namedCall(message, spans) ?? [0, 1]
+      report(GroqFileDiagnosticCode.SyntaxError, message, start, end)
+      return render({spans})
     }
     const position = Math.max(error.position - offset, 0)
     const message = getMessage(error).replace(`position ${error.position}`, `position ${position}`)
-    report(GroqFileDiagnosticCode.SyntaxError, message, position, 1)
+    report(GroqFileDiagnosticCode.SyntaxError, message, position, position + 1)
     return render({})
   }
 
@@ -209,13 +266,32 @@ export function generateGroqModule(options: GenerateGroqModuleOptions): GroqModu
       params.set(name, schemaTypes.generateTsType(type))
     }
     const tsType = schemaTypes.generateTsType(typeEvaluate(ast, schema))
-    return render({params: paramsType(params), result: {schemaTypes, tsType}})
+    return render({params: paramsType(params), result: {schemaTypes, tsType}, spans})
   } catch (error) {
     const message = `Could not type this query against the schema: ${getMessage(error)}`
     report(GroqFileDiagnosticCode.EvaluationFailed, message, 0, content.length)
     notes.push(message)
-    return render({})
+    return render({spans})
   }
+}
+
+/**
+ * The first call to the function a groq-js error names, as `[start, end)`. groq-js gives no
+ * position when a function or namespace is not defined, or a function gets the wrong number of
+ * arguments, and names a function without its namespace.
+ */
+function namedCall(message: string, spans: QuerySpans | undefined): [number, number] | undefined {
+  const namespace = /^Undefined namespace: (\S+)$/.exec(message)?.[1]
+  const name =
+    /^Undefined (?:pipe )?function: (\S+)$/.exec(message)?.[1] ??
+    /^Incorrect number of arguments to function ([^(\s]+)\(\)/.exec(message)?.[1]
+  if (namespace === undefined && name === undefined) return undefined
+  const call = spans?.calls.find((candidate) =>
+    namespace === undefined
+      ? candidate.name === name || candidate.name.endsWith(`::${name}`)
+      : candidate.name.startsWith(`${namespace}::`),
+  )
+  return call && [call.start, call.end]
 }
 
 /**
@@ -256,8 +332,8 @@ function escapeTemplateLiteral(query: string): string {
  */
 export function renderGroqModule(
   options: RenderGroqModuleOptions,
-): Pick<GroqModule, 'ast' | 'code'> {
-  const {filename, notes, query, result, root = process.cwd(), schemaPath} = options
+): Pick<GroqModule, 'ast' | 'code' | 'mappings'> {
+  const {content, filename, notes, query, result, root = process.cwd(), schemaPath, spans} = options
   let response = result?.tsType ?? t.tsUnknownKeyword()
   let params = options.params ?? recordOf(t.tsUnknownKeyword())
   const referenced = new Set<string>()
@@ -285,18 +361,30 @@ export function renderGroqModule(
     for (const {id, tsType} of aliases) body.push(t.tsTypeAliasDeclaration(id, null, tsType))
   }
 
+  // Each mapped node is printed once: types the generator shares are copied apart.
+  response = t.cloneNode(response, true)
+  params = t.cloneNode(params, true)
+  const responseId = t.identifier(QUERY_RESPONSE)
+  const paramsId = t.identifier(QUERY_PARAMS)
+  const queryId = t.identifier('query')
+  const targets = new Map<MappedNode, MapTarget>(
+    [responseId, paramsId, queryId].map((id) => [id, {end: 0, features: ANCHOR, start: 0}]),
+  )
+  if (spans) {
+    mapKeys(response, spans.keys, targets)
+    mapParams(params, spans.params, targets)
+  }
+
   body.push(
     documented(
-      t.exportNamedDeclaration(
-        t.tsTypeAliasDeclaration(t.identifier(QUERY_RESPONSE), null, response),
-      ),
+      t.exportNamedDeclaration(t.tsTypeAliasDeclaration(responseId, null, response)),
       ' The result of this query, as `client.fetch` resolves it. ',
     ),
     documented(
-      t.exportNamedDeclaration(t.tsTypeAliasDeclaration(t.identifier(QUERY_PARAMS), null, params)),
+      t.exportNamedDeclaration(t.tsTypeAliasDeclaration(paramsId, null, params)),
       ' The values for the `$` placeholders in this query. ',
     ),
-    queryDeclaration(query),
+    queryDeclaration(queryId, query),
     t.exportDefaultDeclaration(t.identifier('query')),
   )
 
@@ -312,7 +400,153 @@ export function renderGroqModule(
   )
 
   const ast = t.program(body)
-  return {ast, code: body.map((statement) => printStatement(statement)).join('')}
+  return {ast, ...printMapped(body, targets, content, options.positionEncoding)}
+}
+
+/** A name in the module that TypeScript can show in the `.groq` file. */
+type MappedNode = t.Identifier | t.StringLiteral
+
+/** Where a mapped node is in the `.groq` file: `[start, end)` as string indices, or a point. */
+interface MapTarget {
+  end: number
+  features: number
+  start: number
+}
+
+/**
+ * Maps the property keys of `response` to the keys the query writes, matched by their paths of
+ * property names. A path written more than once, as by the branches of a `select`, is paired in
+ * order when the type has as many keys on it, and with its first key otherwise.
+ */
+function mapKeys(response: t.TSType, keys: QueryKey[], targets: Map<MappedNode, MapTarget>) {
+  const written = new Map<string, QueryKey[]>()
+  for (const key of keys) {
+    const path = JSON.stringify(key.path)
+    written.set(path, [...(written.get(path) ?? []), key])
+  }
+  const typed = new Map<string, MappedNode[]>()
+  visitKeys(response, [], (node, keyPath) => {
+    const path = JSON.stringify(keyPath)
+    typed.set(path, [...(typed.get(path) ?? []), node])
+  })
+  for (const [path, nodes] of typed) {
+    const candidates = written.get(path)
+    if (!candidates) continue
+    for (const [index, node] of nodes.entries()) {
+      const {end, shorthand, start} = candidates[nodes.length === candidates.length ? index : 0]!
+      targets.set(node, {end, features: shorthand ? NAVIGATION : SpanMapFeature.All, start})
+    }
+  }
+}
+
+/** Calls `visit` with each property key in `node`, and the names of the keys it is nested in. */
+function visitKeys(
+  node: t.Node,
+  path: string[],
+  visit: (key: MappedNode, path: string[]) => void,
+): void {
+  if (t.isTSPropertySignature(node) && !node.computed && isMappable(node.key)) {
+    const nested = [...path, t.isIdentifier(node.key) ? node.key.name : node.key.value]
+    visit(node.key, nested)
+    if (node.typeAnnotation) visitKeys(node.typeAnnotation, nested, visit)
+    return
+  }
+  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+    const child = (node as unknown as Record<string, t.Node | t.Node[] | null>)[key]
+    for (const item of Array.isArray(child) ? child : [child]) {
+      if (item) visitKeys(item, path, visit)
+    }
+  }
+}
+
+/** Maps each key of the params type to the first `$` placeholder of its param. */
+function mapParams(params: t.TSType, written: QuerySpan[], targets: Map<MappedNode, MapTarget>) {
+  if (!t.isTSTypeLiteral(params)) return
+  for (const member of params.members) {
+    if (!t.isTSPropertySignature(member) || !isMappable(member.key)) continue
+    const name = t.isIdentifier(member.key) ? member.key.name : member.key.value
+    const param = written.find((candidate) => candidate.name === name)
+    if (param) targets.set(member.key, {end: param.end, features: NAVIGATION, start: param.start})
+  }
+}
+
+function isMappable(node: t.Node): node is MappedNode {
+  return t.isIdentifier(node) || t.isStringLiteral(node)
+}
+
+/**
+ * Prints the module's statements with each node in `targets` mapped to its place in `content`.
+ * The nodes are printed as numbered placeholders first, so they can be found in the printed
+ * text; the prefix grows until no other text in the module contains it.
+ */
+function printMapped(
+  body: t.Statement[],
+  targets: Map<MappedNode, MapTarget>,
+  content: string,
+  positionEncoding: PositionEncoding | undefined,
+): Pick<GroqModule, 'code' | 'mappings'> {
+  const nodes = [...targets.keys()]
+  const texts = nodes.map((node) => generate(node).code)
+  for (let prefix = '__groqSpan'; ; prefix += '_') {
+    const restore = nodes.map((node, index) => swap(node, `${prefix}${index}_`))
+    let printed: string
+    try {
+      printed = body.map((statement) => printStatement(statement)).join('')
+    } finally {
+      for (const undo of restore) undo()
+    }
+    const placeholders = [...printed.matchAll(new RegExp(`(["']?)${prefix}(\\d+)_\\1`, 'g'))]
+    if (placeholders.length > nodes.length) continue
+    if (placeholders.length < nodes.length) throw new Error('A mapped node was not printed.')
+
+    const builder = new MappedCodeBuilder(content, {positionEncoding})
+    let printedTo = 0
+    for (const placeholder of placeholders) {
+      builder.append(printed.slice(printedTo, placeholder.index))
+      const index = Number(placeholder[2])
+      appendTarget(builder, texts[index]!, targets.get(nodes[index]!)!)
+      printedTo = placeholder.index + placeholder[0].length
+    }
+    builder.append(printed.slice(printedTo))
+    const {mappings = [], text} = builder.build('.ts')
+    return {code: text, mappings}
+  }
+}
+
+function swap(node: MappedNode, placeholder: string): () => void {
+  if (t.isIdentifier(node)) {
+    const {name} = node
+    node.name = placeholder
+    return () => {
+      node.name = name
+    }
+  }
+  const {extra, value} = node
+  node.value = placeholder
+  delete node.extra
+  return () => {
+    node.value = value
+    node.extra = extra
+  }
+}
+
+/**
+ * Appends `text`, mapped to `target`. Text the file spells the same way, or spells as a string
+ * without its quotes, maps verbatim, character by character; other text maps as a whole and
+ * cannot be renamed, since TypeScript would replace the spelling in the file with its own.
+ */
+function appendTarget(builder: MappedCodeBuilder, text: string, target: MapTarget): void {
+  const {end, features, start} = target
+  const written = builder.originalText.slice(start, end)
+  if (start === end) {
+    builder.appendAnchored(text, start, features)
+  } else if (written === text) {
+    builder.appendVerbatim(start, end, features)
+  } else if (/^(["']).*\1$/s.test(written) && written.slice(1, -1) === text) {
+    builder.appendVerbatim(start + 1, end - 1, features)
+  } else {
+    builder.appendAtom(text, start, end, features & ~SpanMapFeature.Rename)
+  }
 }
 
 /**
@@ -347,7 +581,7 @@ function paramsType(params: Map<string, t.TSType>): t.TSType {
  * `__groqResult` and `__groqParams`. The properties never exist at runtime, and because they
  * are optional the value is still assignable to `string` and to its own literal.
  */
-function queryDeclaration(query: string): t.VariableDeclaration {
+function queryDeclaration(id: t.Identifier, query: string): t.VariableDeclaration {
   const literal = t.templateLiteral(
     [t.templateElement({cooked: query, raw: escapeTemplateLiteral(query)}, true)],
     [],
@@ -358,7 +592,6 @@ function queryDeclaration(query: string): t.VariableDeclaration {
     phantomProperty(GROQ_RESULT_BRAND, QUERY_RESPONSE),
     phantomProperty(GROQ_PARAMS_BRAND, QUERY_PARAMS),
   ])
-  const id = t.identifier('query')
   id.typeAnnotation = t.tsTypeAnnotation(t.tsIntersectionType([t.tsLiteralType(literal), brand]))
   const declaration = t.variableDeclaration('const', [t.variableDeclarator(id)])
   declaration.declare = true

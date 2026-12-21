@@ -1,109 +1,13 @@
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {PassThrough} from 'node:stream'
 
 import * as fc from 'fast-check'
 import {afterAll, beforeAll, describe, expect, test} from 'vitest'
 
-import {ContentMapper} from '../contentMapper.js'
-import {JsonRpcError, JsonRpcErrorCode, type JsonRpcRequest, serveJsonRpc} from '../jsonRpc.js'
 import {FUZZ_TIMEOUT, fuzzOptions} from './fuzz/fuzz.js'
 import {groqQuery, mangledQuery} from './fuzz/groqArbitraries.js'
-import {decode, frame} from './jsonRpc.test.js'
-
-/** Serves `handle` over in-memory streams, feeding it `chunks`, and returns all that was written. */
-async function serve(
-  chunks: Buffer[],
-  handle: (request: JsonRpcRequest) => Promise<unknown>,
-): Promise<Buffer> {
-  const input = new PassThrough()
-  const output = new PassThrough()
-  const written: Buffer[] = []
-  output.on('data', (chunk: Buffer) => written.push(chunk))
-  const served = serveJsonRpc({handle, input, output})
-  for (const chunk of chunks) input.write(chunk)
-  input.end()
-  await served
-  return Buffer.concat(written)
-}
-
-/** `buffer` cut at the given offsets. */
-function split(buffer: Buffer, cuts: number[]): Buffer[] {
-  const offsets = [...new Set(cuts.map((cut) => cut % (buffer.length + 1)))].toSorted(
-    (a, b) => a - b,
-  )
-  return [0, ...offsets].map((from, index) =>
-    buffer.subarray(from, [...offsets, buffer.length][index]),
-  )
-}
-
-const request = fc.record(
-  {
-    id: fc.oneof(fc.integer(), fc.string(), fc.constant(null)),
-    jsonrpc: fc.constantFrom('2.0', '2.0', '2.0', '1.0'),
-    method: fc.constantFrom('echo', 'fail', 'typed'),
-    params: fc.jsonValue(),
-  },
-  {requiredKeys: ['jsonrpc', 'method']},
-)
-
-const message = fc.oneof(
-  {arbitrary: request.map((value) => frame(value)), weight: 5},
-  {arbitrary: fc.jsonValue().map((value) => frame(value)), weight: 1},
-  {
-    arbitrary: fc
-      .string({maxLength: 12, unit: 'binary'})
-      .map((text) => Buffer.from(`Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`)),
-    weight: 1,
-  },
-)
-
-async function echo(request: JsonRpcRequest): Promise<unknown> {
-  if (request.method === 'fail') throw new Error('boom')
-  if (request.method === 'typed') throw new JsonRpcError(-32_000, 'typed')
-  return request.params
-}
-
-describe('serveJsonRpc, fuzzed', () => {
-  test(
-    'answers the same however the stream is split into chunks',
-    async () => {
-      await fc.assert(
-        fc.property(
-          fc.array(message, {maxLength: 6, minLength: 1}),
-          fc.array(fc.nat(), {maxLength: 8}),
-          async (messages, cuts) => {
-            const stream = Buffer.concat(messages)
-            const whole = await serve([stream], echo)
-            const pieces = await serve(split(stream, cuts), echo)
-            expect(pieces.equals(whole)).toBe(true)
-            // One answer per message that is not a notification, each valid JSON-RPC.
-            for (const answer of decode(whole)) {
-              expect(answer).toHaveProperty('jsonrpc', '2.0')
-              expect('result' in answer || 'error' in answer).toBe(true)
-            }
-          },
-        ),
-        fuzzOptions(200),
-      )
-    },
-    FUZZ_TIMEOUT,
-  )
-
-  test(
-    'never rejects, whatever bytes arrive',
-    async () => {
-      await fc.assert(
-        fc.property(fc.uint8Array({maxLength: 64}), async (bytes) => {
-          await serve([Buffer.from(bytes)], echo)
-        }),
-        fuzzOptions(300),
-      )
-    },
-    FUZZ_TIMEOUT,
-  )
-})
+import {connect, frame} from './mapperConnection.js'
 
 let directory: string
 let schemaPath: string
@@ -137,9 +41,12 @@ const paramsFor = (method: string) =>
               fc.constant({schemas: [{include: '/', schema: 'SCHEMA'}]}),
               fc.anything(),
             ),
-            positionEncodings: fc.oneof(fc.constant(['utf-16']), fc.anything()),
+            positionEncodings: fc.oneof(
+              fc.constant(['utf-8', 'utf-16']),
+              fc.constant(['utf-8']),
+              fc.anything(),
+            ),
             projectHandle: fc.constantFrom('p1', 'p2', ''),
-            protocolVersion: fc.oneof(fc.constant(1), fc.anything()),
           },
           {requiredKeys: []},
         ),
@@ -152,33 +59,59 @@ const call = fc.oneof(
   ...['initialize', 'openProject', 'transform', 'closeProject', 'shutdown', '__proto__'].map(
     (method) => paramsFor(method),
   ),
+  // A message that is no request at all.
+  fc.jsonValue().map((value) => ({junk: frame(value)})),
 )
 
-describe('ContentMapper, fuzzed', () => {
+describe('groqContentMapper over runContentMapper, fuzzed', () => {
   test(
-    'answers every request, or fails it with a protocol error rather than an internal one',
+    'answers every request, in order, and keeps serving',
     async () => {
       await fc.assert(
-        fc.property(fc.array(call, {maxLength: 8, minLength: 1}), async (calls) => {
-          const mapper = new ContentMapper()
-          for (const {method, params} of calls) {
-            const resolved =
-              typeof params === 'object' && params !== null && 'options' in params
-                ? JSON.parse(
-                    JSON.stringify(params).replaceAll('"SCHEMA"', JSON.stringify(schemaPath)),
-                  )
-                : params
+        fc.property(
+          fc.boolean(),
+          fc.array(call, {maxLength: 8, minLength: 1}),
+          async (opened, calls) => {
+            const connection = connect()
             try {
-              // oxlint-disable-next-line no-await-in-loop -- the calls build on each other, in order
-              await mapper.handle(method, resolved)
-            } catch (error) {
-              expect(error, `${method} ${JSON.stringify(resolved)}`).toBeInstanceOf(JsonRpcError)
-              expect([JsonRpcErrorCode.InvalidParams, JsonRpcErrorCode.MethodNotFound]).toContain(
-                (error as JsonRpcError).code,
+              if (opened) {
+                await connection.request('initialize', {positionEncodings: ['utf-8', 'utf-16']})
+                await connection.request('openProject', {
+                  compilerOptions: {},
+                  configFileName: join(directory, 'tsconfig.json'),
+                  options: {schema: schemaPath},
+                  projectHandle: 'p1',
+                })
+              }
+              for (const sent of calls) {
+                if ('junk' in sent) {
+                  connection.write(sent.junk)
+                  continue
+                }
+                const params = JSON.parse(
+                  JSON.stringify(sent.params ?? null).replaceAll(
+                    '"SCHEMA"',
+                    JSON.stringify(schemaPath),
+                  ),
+                )
+                // oxlint-disable-next-line no-await-in-loop -- the calls build on each other, in order
+                const reply = await connection.request(sent.method, params)
+                const answered = reply.error
+                  ? typeof reply.error.code === 'number' && typeof reply.error.message === 'string'
+                  : 'result' in reply
+                expect(answered, `${sent.method} ${JSON.stringify(params)}`).toBe(true)
+              }
+              const initialized = await connection.request('initialize', {
+                positionEncodings: ['utf-16'],
+              })
+              expect(initialized.result).toEqual(
+                expect.objectContaining({positionEncoding: 'utf-16'}),
               )
+            } finally {
+              connection.dispose()
             }
-          }
-        }),
+          },
+        ),
         fuzzOptions(200),
       )
     },

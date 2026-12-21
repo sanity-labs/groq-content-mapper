@@ -112,17 +112,39 @@ export async function runTsc71(directory: string): Promise<string> {
   }
 }
 
+/** A zero-based position in a file, as the language server protocol counts it. */
+export interface LspPosition {
+  character: number
+  line: number
+}
+
+/** A file and a range in it, as the language server answers a definition or references request. */
+export interface LspLocation {
+  range: {end: LspPosition; start: LspPosition}
+  uri: string
+}
+
+/** TypeScript 7.1's language server, started on a directory. */
+export interface Ts71Server {
+  /**
+   * Sends `method` for `file`, opening it first, and asks again until `done` accepts the result.
+   * The first answers can come before the content mapper has typed the files involved.
+   */
+  ask: <T>(
+    method: string,
+    file: string,
+    params: object,
+    done: (result: T | null) => boolean,
+  ) => Promise<T | null>
+  /** Shuts the server down and waits for it, and so its content mapper, to exit. */
+  close: () => Promise<void>
+}
+
 /**
- * The markdown TypeScript 7.1's language server shows on hovering `file` at the zero-based
- * `line` and `character`, with external code allowed, as an editor that enables content mappers
- * starts it. The first hovers can come before the mapper has typed the import, so it asks again
- * until the hover shows a `.groq` module's brand.
+ * Starts TypeScript 7.1's language server on `directory` with external code allowed, as an
+ * editor that enables content mappers starts it.
  */
-export async function hoverTs71(
-  directory: string,
-  file: string,
-  position: {character: number; line: number},
-): Promise<string> {
+export async function startTs71(directory: string): Promise<Ts71Server> {
   const server = spawn(process.execPath, [join(TYPESCRIPT_7_1, 'bin', 'tsc'), '--lsp', '--stdio'], {
     cwd: directory,
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -165,59 +187,96 @@ export async function hoverTs71(
       send({id, method, params})
     })
 
-  try {
-    const root = pathToFileURL(directory).href
-    const uri = pathToFileURL(join(directory, file)).href
-    await request('initialize', {
-      capabilities: {textDocument: {hover: {contentFormat: ['markdown']}}},
-      initializationOptions: {runExternalCode: true},
-      processId: process.pid,
-      rootUri: root,
-      workspaceFolders: [{name: 'example', uri: root}],
-    })
-    send({method: 'initialized', params: {}})
-    const text = await readFile(join(directory, file), 'utf8')
-    send({
-      method: 'textDocument/didOpen',
-      params: {textDocument: {languageId: 'typescript', text, uri, version: 1}},
-    })
-    let markdown = ''
-    for (let attempt = 0; attempt < 30 && !markdown.includes('__groqResult'); attempt++) {
-      // oxlint-disable-next-line no-await-in-loop -- each retry waits out the one before it
-      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 500))
-      // oxlint-disable-next-line no-await-in-loop -- asked again only if the last hover was early
-      const hover = (await request('textDocument/hover', {position, textDocument: {uri}})) as {
-        contents?: {value?: string}
-      } | null
-      markdown = hover?.contents?.value ?? ''
-    }
-    return markdown
-  } finally {
-    // Shutdown lets the content mapper exit before the temp directory is removed. On Windows
-    // that directory stays locked while either process is still alive, so wait for the server
-    // and kill its process tree if it hangs.
-    try {
-      await Promise.race([
-        request('shutdown'),
-        new Promise((resolve) => setTimeout(resolve, 2_000)),
-      ])
-    } catch {
-      // The server may already be gone.
-    }
-    send({method: 'exit'})
-    server.stdin.end()
-    const timedOut = await Promise.race([
-      exited.then(() => false),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2_000)),
-    ])
-    if (timedOut && server.pid !== undefined) {
-      if (process.platform === 'win32') {
-        await execFileAsync('taskkill', ['/T', '/F', '/PID', String(server.pid)]).catch(() => {})
-      } else {
-        server.kill('SIGKILL')
+  const root = pathToFileURL(directory).href
+  await request('initialize', {
+    capabilities: {textDocument: {diagnostic: {}, hover: {contentFormat: ['markdown']}}},
+    initializationOptions: {runExternalCode: true},
+    processId: process.pid,
+    rootUri: root,
+    workspaceFolders: [{name: 'example', uri: root}],
+  })
+  send({method: 'initialized', params: {}})
+  const opened = new Set<string>()
+
+  return {
+    async ask<T>(
+      method: string,
+      file: string,
+      params: object,
+      done: (result: T | null) => boolean,
+    ): Promise<T | null> {
+      const uri = pathToFileURL(join(directory, file)).href
+      if (!opened.has(uri)) {
+        opened.add(uri)
+        const text = await readFile(join(directory, file), 'utf8')
+        const languageId = file.endsWith('.ts') ? 'typescript' : 'groq'
+        send({
+          method: 'textDocument/didOpen',
+          params: {textDocument: {languageId, text, uri, version: 1}},
+        })
       }
-      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2_000))])
-    }
+      let result: T | null = null
+      for (let attempt = 0; attempt < 30; attempt++) {
+        // oxlint-disable-next-line no-await-in-loop -- each retry waits out the one before it
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 500))
+        // oxlint-disable-next-line no-await-in-loop -- asked again only if the last answer was early
+        result = (await request(method, {...params, textDocument: {uri}})) as T | null
+        if (done(result)) break
+      }
+      return result
+    },
+
+    async close() {
+      // Shutdown lets the content mapper exit before the temp directory is removed. On Windows
+      // that directory stays locked while either process is still alive, so wait for the server
+      // and kill its process tree if it hangs.
+      try {
+        await Promise.race([
+          request('shutdown'),
+          new Promise((resolve) => setTimeout(resolve, 2_000)),
+        ])
+      } catch {
+        // The server may already be gone.
+      }
+      send({method: 'exit'})
+      server.stdin.end()
+      const timedOut = await Promise.race([
+        exited.then(() => false),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2_000)),
+      ])
+      if (timedOut && server.pid !== undefined) {
+        if (process.platform === 'win32') {
+          await execFileAsync('taskkill', ['/T', '/F', '/PID', String(server.pid)]).catch(() => {})
+        } else {
+          server.kill('SIGKILL')
+        }
+        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2_000))])
+      }
+    },
+  }
+}
+
+/**
+ * The markdown TypeScript 7.1's language server shows on hovering `file` at the zero-based
+ * `line` and `character`. The first hovers can come before the mapper has typed the import, so
+ * it asks again until the hover shows a `.groq` module's brand.
+ */
+export async function hoverTs71(
+  directory: string,
+  file: string,
+  position: LspPosition,
+): Promise<string> {
+  const server = await startTs71(directory)
+  try {
+    const hover = await server.ask<{contents?: {value?: string}}>(
+      'textDocument/hover',
+      file,
+      {position},
+      (result) => (result?.contents?.value ?? '').includes('__groqResult'),
+    )
+    return hover?.contents?.value ?? ''
+  } finally {
+    await server.close()
   }
 }
 

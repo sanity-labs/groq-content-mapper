@@ -1,6 +1,7 @@
 import {access, cp, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 
 import {afterEach, beforeAll, describe, expect, test} from 'vitest'
 
@@ -9,9 +10,12 @@ import {
   FIXTURES,
   hoverTs71,
   linkPackage,
+  type LspLocation,
+  type LspPosition,
   PACKAGE_ROOT,
   postCardsWithFunctions,
   runTsc71,
+  startTs71,
   writeExampleProject,
 } from './exampleProject.js'
 
@@ -43,6 +47,20 @@ export type _Products = Expect<Equal<QueryResponse, Array<{sku: string; price: n
 export type _NoParams = Expect<Equal<QueryParams, Record<string, never>>>
 export const text: string = products
 `
+
+const NAVIGATION_CHECK = `import type {QueryParams, QueryResponse} from './queries/postBySlug.groq'
+
+export const params: QueryParams = {slug: 'hello-world'}
+export declare const post: QueryResponse
+export const title = post?.title
+`
+
+/** Where `needle` first starts in `text`, plus `offset`, as a language server position. */
+function positionOf(text: string, needle: string, offset = 0): LspPosition {
+  const index = text.indexOf(needle) + offset
+  const before = text.slice(0, index).split('\n')
+  return {character: before.at(-1)!.length, line: before.length - 1}
+}
 
 let directory: string
 
@@ -173,6 +191,118 @@ describe('TypeScript 7.1 content mapper', () => {
     )
 
     await expect(runTsc71(dir)).rejects.toThrow(/bad\.groq\(1,18\): error groq2: Syntax error/)
+  }, 120_000)
+
+  test('reports a call to an undefined function at the call, in UTF-16 columns', async () => {
+    const dir = await setup()
+    await writeExampleProject(dir)
+    const query = '*[_type == "\u{1F984}"]{"n": nope(title)}\n'
+    await writeFile(join(dir, 'bad.groq'), query)
+    await writeFile(join(dir, 'check.ts'), "import bad from './bad.groq'\n\nexport {bad}\n")
+    await writeFile(
+      join(dir, 'tsconfig.json'),
+      exampleTsconfig({contentMappers: [{...ENTRY, options: {schema: './schema.json'}}]}),
+    )
+
+    // The emoji is two UTF-16 code units and four UTF-8 bytes: `nope` is the 23rd column.
+    await expect(runTsc71(dir)).rejects.toThrow(
+      /bad\.groq\(1,23\): error groq2: Undefined function: nope/,
+    )
+
+    const server = await startTs71(dir)
+    try {
+      const report = await server.ask<{items: {message: string; range: LspLocation['range']}[]}>(
+        'textDocument/diagnostic',
+        'bad.groq',
+        {},
+        (result) => (result?.items.length ?? 0) > 0,
+      )
+      const start = positionOf(query, 'nope')
+      expect(report?.items).toEqual([
+        expect.objectContaining({
+          message: 'Undefined function: nope',
+          range: {end: {...start, character: start.character + 4}, start},
+        }),
+      ])
+    } finally {
+      await server.close()
+    }
+  }, 120_000)
+
+  test('shows the keys and params in the .groq file, and goes to them from TypeScript', async () => {
+    const dir = await setup()
+    await writeExampleProject(dir)
+    await writeFile(join(dir, 'check.ts'), NAVIGATION_CHECK)
+    await writeFile(
+      join(dir, 'tsconfig.json'),
+      exampleTsconfig({contentMappers: [{...ENTRY, options: {schema: './schema.json'}}]}),
+    )
+    expect(await runTsc71(dir)).toBe('')
+
+    const file = 'queries/postBySlug.groq'
+    const uri = pathToFileURL(join(dir, file)).href
+    // `*[_type == "post" && slug.current == $slug][0]{title, "author": author->name}`
+    const query = await readFile(join(dir, file), 'utf8')
+    const rangeOf = (needle: string, offset: number, length: number) => {
+      const start = positionOf(query, needle, offset)
+      return {end: {...start, character: start.character + length}, start}
+    }
+    const server = await startTs71(dir)
+    try {
+      const hover = async (position: LspPosition) =>
+        (
+          await server.ask<{contents: {value: string}}>(
+            'textDocument/hover',
+            file,
+            {position},
+            (result) => result !== null,
+          )
+        )?.contents.value
+      expect(await hover(positionOf(query, '{title', 2))).toContain(
+        '(property) title: string | null',
+      )
+      expect(await hover(positionOf(query, '"author"', 2))).toContain(
+        '(property) author: string | null',
+      )
+      expect(await hover(positionOf(query, '$slug', 2))).toContain('(property) slug: string')
+
+      const definition = (position: LspPosition) =>
+        server.ask<LspLocation[]>(
+          'textDocument/definition',
+          'check.ts',
+          {position},
+          (result) => (result?.length ?? 0) > 0,
+        )
+      expect(await definition(positionOf(NAVIGATION_CHECK, 'post?.title', 7))).toEqual([
+        {range: rangeOf('{title', 1, 5), uri},
+      ])
+      expect(await definition(positionOf(NAVIGATION_CHECK, '{slug', 1))).toEqual([
+        {range: rangeOf('$slug', 1, 4), uri},
+      ])
+      // The exports are anchored at the start of the file.
+      expect(await definition(positionOf(NAVIGATION_CHECK, 'QueryResponse', 1))).toEqual([
+        {range: rangeOf('', 0, 0), uri},
+      ])
+
+      const used = positionOf(NAVIGATION_CHECK, 'post?.title', 6)
+      const references = await server.ask<LspLocation[]>(
+        'textDocument/references',
+        file,
+        {context: {includeDeclaration: true}, position: positionOf(query, '{title', 1)},
+        (result) => (result?.length ?? 0) > 1,
+      )
+      expect(references).toEqual(
+        expect.arrayContaining([
+          {range: rangeOf('{title', 1, 5), uri},
+          {
+            range: {end: {...used, character: used.character + 5}, start: used},
+            uri: pathToFileURL(join(dir, 'check.ts')).href,
+          },
+        ]),
+      )
+    } finally {
+      await server.close()
+    }
   }, 120_000)
 
   test('types two folders against two schemas from one mapper entry, with `schemas`', async () => {
@@ -327,7 +457,7 @@ export type _Cards = Expect<Equal<QueryResponse, Array<{card: {title: string | n
       'fn author::summary($author) = $author.name;\n',
     )
     await expect(runTsc71(dir)).rejects.toThrow(
-      /postCards\.groq\(1,1\): error groq5: The custom GROQ functions cannot all be used:\n- Invalid function definition author::summary .*must be a projection/,
+      /postCards\.groq\(2,11\): error groq5: The custom GROQ functions cannot all be used:\n- Invalid function definition author::summary .*must be a projection/,
     )
   }, 120_000)
 })

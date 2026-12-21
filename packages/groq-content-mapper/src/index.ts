@@ -1,4 +1,4 @@
-export {ContentMapper, DIAGNOSTIC_SOURCE} from './contentMapper.js'
+export {DIAGNOSTIC_SOURCE, groqContentMapper} from './contentMapper.js'
 export {
   generateGroqModule,
   type GenerateGroqModuleOptions,
@@ -6,12 +6,5 @@ export {
   GroqFileDiagnosticCode,
   type GroqModule,
 } from './groqModule.js'
-export {
-  JsonRpcError,
-  JsonRpcErrorCode,
-  type JsonRpcRequest,
-  serveJsonRpc,
-  type ServeJsonRpcOptions,
-} from './jsonRpc.js'
 export {type GroqFilesOptions, type GroqFilesSchema, type GroqMinifyOptions} from './schemas.js'
 export {type GroqParams, type GroqQuery, type GroqResult} from './types.js'

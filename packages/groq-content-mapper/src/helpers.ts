@@ -2,6 +2,7 @@ import path from 'node:path'
 
 import {generate} from '@babel/generator'
 import * as t from '@babel/types'
+import {type PositionEncoding, stringIndexToPosition} from 'ts-content-mapper'
 
 /**
  * Names `@sanity/codegen` gives the helpers a schema type can refer to. A module that refers to
@@ -38,6 +39,28 @@ export function getUniqueIdentifierForName(name: string, taken: Set<string>): t.
     resulting = `${desired}_${index}`
   }
   return t.identifier(resulting)
+}
+
+/**
+ * `text.slice(start, end)` as a start and length in `encoding`. The span is clamped to the text
+ * and widened rather than split a surrogate pair, which has no position in UTF-8.
+ */
+export function encodeSpan(
+  text: string,
+  start: number,
+  end: number,
+  encoding: PositionEncoding,
+): {length: number; start: number} {
+  const from = widen(text, Math.min(Math.max(start, 0), text.length), -1)
+  const to = widen(text, Math.min(Math.max(end, from), text.length), 1)
+  const encodedStart = stringIndexToPosition(text, from, encoding)
+  return {length: stringIndexToPosition(text, to, encoding) - encodedStart, start: encodedStart}
+}
+
+function widen(text: string, index: number, step: -1 | 1): number {
+  const splits =
+    /[\uD800-\uDBFF]/.test(text.charAt(index - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(index))
+  return splits ? index + step : index
 }
 
 export function generateCode(node: t.Node): string {
