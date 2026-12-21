@@ -6,6 +6,12 @@ Typed `.groq` file imports for TypeScript 7.1 and later, from your Sanity schema
 import postsBySearch, {type QueryResponse} from './postsBySearch.groq'
 ```
 
+Beyond replacing Sanity TypeGen, it adds:
+
+- **Typed GROQ parameters, not just responses** — infers and checks `$param` types alongside `QueryResponse` on `client.fetch` (via `@sanity/client` [PR #1373](https://github.com/sanity-io/client/pull/1373)) and any helper reading the structural `GroqQuery` brand.
+- **Reusable custom GROQ functions (`fn`)** — author `fn` definitions in shared `.groq` files via `options.functions` and prepend only what each query calls, both in types and at runtime.
+- **Runtime GROQ query minifier** — the loaders strip comments and collapse whitespace by default (`options.minify`) for smaller payloads with identical behavior, and can be disabled with `minify: false` or `minify: {comments: true}` to keep queries and comments untouched.
+
 See [`packages/groq-content-mapper`](./packages/groq-content-mapper#readme) for usage and setup.
 
 ## Development
