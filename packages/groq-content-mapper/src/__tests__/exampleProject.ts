@@ -13,9 +13,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 export const PACKAGE_ROOT = join(here, '../..')
 export const FIXTURES = join(here, 'fixtures')
-/** TypeScript 7.1.2, installed as `typescript-7.1`. 7.1 is the first release with content mappers. */
+/** TypeScript 7.1+, the first release with content mappers. */
 export const TYPESCRIPT_7_1 = dirname(
-  require.resolve('typescript-7.1/package.json', {paths: [PACKAGE_ROOT]}),
+  require.resolve('typescript/package.json', {paths: [PACKAGE_ROOT]}),
 )
 
 /**
