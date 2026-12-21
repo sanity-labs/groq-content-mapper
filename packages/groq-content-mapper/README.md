@@ -1,12 +1,12 @@
 # @sanity-labs/groq-content-mapper
 
-Typed `.groq` file imports for TypeScript 7.1 and later. A query kept in its own file is imported as a string that carries its result and params types, inferred from your Sanity schema.
+Typed `.groq` file imports for TypeScript 7.1 and later. Import a `.groq` file as a string whose result and parameter types are inferred directly from your Sanity schema—no generated files and no globals.
 
 ## Requirements
 
-- **TypeScript 7.1 or later.** Content mappers do not exist in earlier versions.
-- **Node.js 22.18 or later on Node 22, or 24.11 or later.** On Node 26.5 and later, run `.groq` imports with `--experimental-import-text`, or with the preload below. On earlier Node, run `node --import @sanity-labs/groq-content-mapper/register`.
-- **Type-check with `tsc --runExternalCode`.** Without that flag the mapper does not run, and `.groq` imports are not typed.
+- **TypeScript 7.1+** (content mappers were introduced in 7.1).
+- **Node.js 22.18+ or 24.11+.**
+- **Type-check with `tsc --noEmit --runExternalCode`.** Without `--runExternalCode`, TypeScript does not run content mappers and `.groq` imports are untyped.
 
 ```jsonc
 // package.json
@@ -17,9 +17,25 @@ Typed `.groq` file imports for TypeScript 7.1 and later. A query kept in its own
 }
 ```
 
-## Generate a schema
+## Setup
 
-The mapper reads `schema.json`, the file `sanity schema extract` writes from a Sanity Studio config. A minimal `sanity.cli.ts` names the project and dataset, with `schemaExtraction`'s defaults spelled out:
+Install the package and TypeScript 7.1+:
+
+```sh
+npm install -D @sanity-labs/groq-content-mapper typescript
+```
+
+If you run `.groq` imports on Node via the preload hook rather than a bundler, install `@sanity-labs/groq-content-mapper` as a regular dependency.
+
+### 1. Extract your Sanity schema
+
+Run `sanity schema extract` in your Sanity Studio directory to generate `schema.json`:
+
+```sh
+npx sanity schema extract
+```
+
+Configure the output path or workspace in `sanity.cli.ts` if needed:
 
 ```ts
 // sanity.cli.ts
@@ -30,41 +46,45 @@ export default defineCliConfig({
   schemaExtraction: {
     path: './schema.json', // default
     enforceRequiredFields: false, // default
-    // workspace: 'production', // required if sanity.config.ts exports an array of named workspaces
+    // workspace: 'production', // required when sanity.config.ts exports named workspaces
   },
 })
 ```
 
-`sanity.config.ts` adds the schema types, here a `post` with the fields the example below uses:
+### 2. Configure `tsconfig.json`
 
-```ts
-// sanity.config.ts
-import {defineConfig, defineType} from 'sanity'
+Add the content mapper entry and point `options.schema` at `schema.json` (paths are relative to `tsconfig.json`):
 
-export default defineConfig({
-  projectId: 'myprojectid',
-  dataset: 'production',
-  schema: {
-    types: [
-      defineType({
-        name: 'post',
-        type: 'document',
-        fields: [
-          {name: 'title', type: 'string'},
-          {name: 'slug', type: 'slug'},
-          {name: 'publishedAt', type: 'datetime'},
-        ],
-      }),
-    ],
-  },
-})
+```jsonc
+// tsconfig.json
+{
+  "compilerOptions": {/* ... */},
+  "contentMappers": [
+    {
+      "package": "@sanity-labs/groq-content-mapper",
+      "options": {"schema": "./schema.json"},
+    },
+  ],
+}
 ```
 
-```sh
-npx sanity schema extract
+The package maps `.groq` files by default. Pass `"extensions": [".sanity.groq"]` to restrict typing to a different extension (note that the runtime [loaders](#running-the-imports) still match `*.groq`).
+
+`schema.json` is watched, so re-extracting it updates types automatically. Parse errors in `.groq` files are reported as `error groq2`; unknown parts fall back to `unknown`.
+
+### 3. Editor (VS Code / Cursor)
+
+Install the TypeScript 7 extension (`TypeScriptTeam.native-preview`) and point it at the workspace's TypeScript 7.1+ (the extension bundles 7.0):
+
+```jsonc
+// .vscode/settings.json
+{
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.path": "./node_modules/typescript",
+}
 ```
 
-This writes `schema.json` in the current directory by default. Point the mapper's `options.schema` at that path, as shown under [Setup](#setup).
+Trust the workspace and allow the extension to use the workspace TypeScript version when prompted.
 
 ## Usage
 
@@ -81,18 +101,14 @@ This writes `schema.json` in the current directory by default. Point the mapper'
 import postsBySearch, {type QueryResponse} from './postsBySearch.groq'
 
 const posts = await client.fetch(postsBySearch, {q: 'foo', start: 0, end: 10})
-//    ^? QueryResponse, with the params checked
+//    ^? QueryResponse, with params type-checked
 ```
 
-Types come from the file as it is. Nothing is written to disk, and nothing is added to the global scope. At run time, one of this package's [loaders](#running-the-imports) delivers the file as a module.
+Each `.groq` module exposes three exports:
 
-## What an import gives you
-
-Each `.groq` file has three exports:
-
-- The default export is the query string, typed as the query exactly as written in its file, comments, whitespace and trailing newline included, and still assignable to `string`. When the query calls [custom functions](#custom-groq-functions), their definitions come first, each as written in its own file. Nothing reformats that text. The module spells it as a template literal prefixed with `/* groq */`, the form the [Sanity VS Code extension](https://marketplace.visualstudio.com/items?itemName=sanity-io.vscode-sanity) highlights. A hover still prints a string literal type on one line, in double quotes with `\n` escapes, so the declaration also carries the same text in a doc comment, as a fenced `groq` block. Hovering `postsBySearch` shows that block [below the type](#in-the-editor), line by line, and highlighted when the Sanity extension is installed. The type is never minified: the loaders [minify](#minify) the string at run time, so with `minify` on, the default, the hover type and the runtime string differ.
-- `QueryResponse` is the result type. `[0]` is `T | null`.
-- `QueryParams` is the object the `$` placeholders expect. A placeholder compared with a field takes the field's type, `match` takes a string, slice bounds are numbers, and anything the schema says nothing about is `unknown`. A query without placeholders has `QueryParams = Record<string, never>`.
+- **Default export**: the query string, typed as a `/* groq */` template literal of the query as written (with any called [custom functions](#custom-groq-functions) prepended) intersected with result and parameter brands, assignable to `string`.
+- **`QueryResponse`**: the inferred result type (`[0]` produces `T | null`).
+- **`QueryParams`**: the expected `$` parameter object. Parameters compared to schema fields take the field's type, `match` takes `string`, slice bounds take `number`, and anything unconstrained is `unknown`. Queries without parameters type `QueryParams` as `Record<string, never>`.
 
 ````ts
 export type QueryResponse = Array<{_id: string; title: string | null; slug: Slug | null}>
@@ -117,13 +133,9 @@ declare const query: /* groq */ `*[_type == "post" && title match $q] | order(pu
 export default query
 ````
 
-`client.fetch(query, params)` infers both types once `@sanity/client` includes [sanity-io/client#1373](https://github.com/sanity-io/client/pull/1373). With an older client, pass the type yourself: `client.fetch<QueryResponse>(query, params)`. `GroqQuery<Query, Result, Params>`, `GroqResult<Q>` and `GroqParams<Q>` are exported for the same shape.
+`client.fetch(query, params)` infers both result and parameter types once `@sanity/client` includes [sanity-io/client#1373](https://github.com/sanity-io/client/pull/1373). On older versions, pass the result type explicitly: `client.fetch<QueryResponse>(query, params)`. The package also exports `GroqQuery<Query, Result, Params>`, `GroqResult<Q>`, and `GroqParams<Q>`.
 
-### Imports
-
-A value import is a plain import. At run time the default export is the query, as one of this package's [loaders](#running-the-imports) delivers it: with the [custom functions](#custom-groq-functions) it calls prepended, and [minified](#minify) unless `minify` is turned off. Its type is that same text as written, so with `minify` on the runtime string differs from the type.
-
-A type-only import is erased, so it needs no loader and the query string stays out of the bundle:
+Type-only imports are erased at build time, so they require no loader and keep the query string out of the bundle:
 
 ```ts
 import type {QueryResponse} from './postsBySearch.groq'
@@ -131,60 +143,67 @@ import type {QueryResponse} from './postsBySearch.groq'
 export function PostList(props: {posts: QueryResponse}) {}
 ```
 
-`import query from './posts.groq' with {type: 'text'}` type-checks the same way, and runs without a loader where the runtime or bundler handles the attribute, but delivers the file as it is, without the custom functions a loader prepends, and never minified. See [Text imports](#text-imports).
+### Hover preview
 
-## Setup
+Hovering an imported query shows TypeScript's escaped string literal type followed by a fenced `groq` doc comment with the full, unformatted query (including any prepended custom functions), highlighted when the [Sanity VS Code extension](https://marketplace.visualstudio.com/items?itemName=sanity-io.vscode-sanity) is installed. Queries containing `*/` omit the doc comment.
+
+![Hover on a .groq import showing the escaped type and the full query below it](./docs/hover-query.png)
+
+## Oxlint
+
+`oxlint` works out of the box alongside `@sanity-labs/groq-content-mapper` for standard linting:
 
 ```sh
-npm install -D @sanity-labs/groq-content-mapper typescript
+oxlint
 ```
 
-If the app runs `.groq` imports on Node through the preload (rather than as a bundle), install the package as a regular dependency instead.
+### `--type-aware` and `--type-check`
 
-```sh
-npx sanity schema extract
+Oxlint's type-aware flags require `oxlint-tsgolint` and invoke TypeScript 7's native compiler (`tsgolint`):
+
+- `oxlint --type-aware` (or `"options": {"typeAware": true}` in `.oxlintrc.json`) runs lint rules that require type information.
+- `oxlint --type-aware --type-check` (or `"options": {"typeAware": true, "typeCheck": true}`) also reports TypeScript compiler diagnostics. `--type-check` requires `--type-aware`.
+
+**Current limitation:** `oxlint` and `oxlint-tsgolint` do not pass `--runExternalCode` to TypeScript. When `tsconfig.json` has a `contentMappers` entry, both `oxlint --type-aware` and `oxlint --type-aware --type-check` fail with:
+
+```text
+error typescript(tsconfig-error): Invalid tsconfig
+help: Content mappers require the '--runExternalCode' command line flag to be enabled.
 ```
 
-`schema` is required, and the tsconfig is the only configuration. Paths are relative to it:
+Passing `--tsconfig` to `oxlint` does not bypass this because `--tsconfig` only overrides import resolution; `oxlint-tsgolint` still discovers `tsconfig.json`.
+
+**Recommended setup:** run `oxlint` without `--type-aware` / `--type-check` for packages that use `contentMappers`, and run `tsc --noEmit --runExternalCode` for type-checking:
 
 ```jsonc
-// tsconfig.json
+// package.json
 {
-  "compilerOptions": {/* ... */},
-  "contentMappers": [
-    {
-      "package": "@sanity-labs/groq-content-mapper",
-      "options": {"schema": "./schema.json"},
-    },
-  ],
+  "scripts": {
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit --runExternalCode",
+  },
 }
 ```
 
-The package declares `.groq` as the extension it maps, so the entry needs no `extensions`. An `extensions` array in the entry replaces that: `"extensions": [".sanity.groq"]` types only the files named that way. The [loaders](#running-the-imports) still handle every file ending in `.groq`, so with an extension that does not, an import type-checks but has nothing to run it.
-
-The project's package.json `type` does not matter. In a CommonJS package an import is typed as a CommonJS module, as a `.ts` file next to the query would be, and in an ES module package as an ES module.
-
-Type-check with the `tsc --noEmit --runExternalCode` script above. The schema file is watched, so extracting it again retypes the imports. A query that does not parse, or a missing schema, still resolves: the unknown parts are `unknown`, and the diagnostic says why. A GROQ syntax error is reported on the `.groq` file as `error groq2`.
-
-### Editor
-
-In VS Code or Cursor, install the TypeScript 7 extension (`TypeScriptTeam.native-preview`) and point it at the project's TypeScript. The extension bundles 7.0:
-
 ```jsonc
-// .vscode/settings.json
+// .oxlintrc.json
 {
-  "js/ts.experimental.useTsgo": true,
-  "js/ts.tsdk.path": "./node_modules/typescript",
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": false,
+    "typeCheck": false,
+  },
 }
 ```
 
-Trust the workspace, and allow the extension to use the workspace's TypeScript when it asks.
+In a monorepo, keep `contentMappers` in the `tsconfig.json` of packages that import `.groq` files and exclude those packages from type-aware `oxlint` runs.
 
 ## One schema per folder
 
-A codebase that queries more than one project or dataset has one schema per folder. TypeScript allows one mapper entry per extension, so list the folders inside that entry with `schemas`:
+For codebases querying multiple projects or datasets, map folders or globs to schemas with `schemas`:
 
 ```jsonc
+// tsconfig.json
 {
   "contentMappers": [
     {
@@ -200,35 +219,13 @@ A codebase that queries more than one project or dataset has one schema per fold
 }
 ```
 
-A file uses the schema of the deepest folder that contains it, and `schema` when no folder does. Without a `schema`, a file outside every folder gets a diagnostic.
-
-`include` also takes globs, with `/` as the separator on every platform:
-
-```jsonc
-{"include": ["src/**/blog/*.groq", "src/*/shop"], "schema": "schemas/shop.json"}
-```
-
-A glob that matches a folder includes everything under it, so `src/*/shop` covers `src/eu/shop/deep/products.groq`. For "deepest", a glob counts as its folder before the first wildcard: `src/**/blog/*.groq` is as deep as `src`. Of two entries that are equally deep, the first listed wins. A folder whose name only looks like a glob, such as `app/[locale]`, still includes everything under it.
-
-A `package.json` `imports` alias resolves to the file, so the folder's schema still applies. Node, Bun, Deno and the bundlers resolve `imports` themselves:
-
-```jsonc
-// package.json
-{
-  "imports": {
-    "#queries/*": "./src/queries/*",
-  },
-}
-```
-
-```ts
-import posts from '#queries/blog/posts.groq'
-import products from '#queries/shop/products.groq'
-```
+- A `.groq` file uses the deepest matching entry, falling back to top-level `schema` (or reporting a diagnostic if none is set).
+- `include` accepts globs using `/` separators (e.g. `src/**/blog/*.groq`, `src/*/shop`). A glob matching a directory includes everything under it; depth is measured by the path before the first wildcard, and ties go to the first entry listed.
+- `package.json` `imports` aliases (e.g. `"#queries/*": "./src/queries/*"`) resolve to the underlying file, so folder-based schemas still apply.
 
 ## Custom GROQ functions
 
-[Custom GROQ functions](https://www.sanity.io/docs/content-lake/custom-groq-functions) are defined at the start of the query that calls them. To share them between queries, keep the definitions in files of their own and list those under `functions`, as paths or globs relative to the tsconfig:
+Keep shared [custom GROQ functions](https://www.sanity.io/docs/content-lake/custom-groq-functions) in separate `.groq` files (each containing only `fn` definitions ending in `;`) and list them under `functions` as paths or globs relative to `tsconfig.json`:
 
 ```groq
 // groq/image.groq
@@ -237,6 +234,7 @@ fn image::field($image) = $image{crop, hotspot, "asset": image::asset(asset)};
 ```
 
 ```jsonc
+// tsconfig.json
 {
   "contentMappers": [
     {
@@ -247,98 +245,57 @@ fn image::field($image) = $image{crop, hotspot, "asset": image::asset(asset)};
 }
 ```
 
-A query that calls one of them gets its definition prepended, after the definitions of the custom functions it calls in turn. A function is prepended once, and not at all when the query defines it itself or never calls it:
+When a query calls a shared function, its definition—and any shared functions it calls transitively—is prepended once. Unused functions and functions defined locally in the query are skipped. Function names must be unique across all files matched by `functions`.
 
-```groq
-// postWithImage.groq
-*[_type == "post"][0]{title, "image": image::field(mainImage)}
-```
-
-```ts
-import postWithImage from './postWithImage.groq'
-// type: a /* groq */ template literal of the definitions and the query, each as written
-// at run time: 'fn image::asset($asset)=…;fn image::field($image)=…;*[_type=="post"][0]{…}', the same minified
-```
-
-The prepended query is what the import's type and `QueryResponse` are inferred from. The type is that text as written, never minified and never reformatted, so hovering the import shows the definitions and the query in full, with the line breaks from their files. The functions files are watched: changing one retypes the queries, and the Vite plugin reloads them. A functions file holds only `fn` definitions, each ending in `;`. They are read with GROQ's Rust parser, [groq-parser](https://github.com/sanity-io/groq-parser-rs) built to WebAssembly, which keeps each definition and the functions its body calls apart; groq-js inlines them as it parses. A missing file, a glob that matches nothing, a definition the parser or groq-js rejects and a name defined in two files are reported against the tsconfig, and on any query that fails while they are not fixed.
-
-A function the query never calls is left out, so is one the query defines itself. Names have to be unique across every file the `functions` option matches.
-
-The definitions are prepended by this package's loaders, which read `functions` and `minify` from this package's entry in the `tsconfig.json` nearest each `.groq` file. A [text import](#text-imports) that a runtime or bundler handles itself delivers the file as it is, so a query there that calls a shared function fails at run time, though it type-checks.
+Both the content mapper (for types) and the package's [loaders](#running-the-imports) (at runtime) prepend these definitions by reading the nearest `tsconfig.json`. Function files are watched, so edits update types and trigger Vite reloads.
 
 ## Minify
 
-`minify` is on by default, and applies in the loaders only. The string a loader delivers is the query, with any custom functions it calls prepended, with comments removed and the whitespace collapsed. The import's type is not minified: it is the query with the same functions prepended, each as written, so with `minify` on it differs from the string at run time. Minifying makes a shorter payload to send: the query's tokens, with a space only where two would otherwise run together, as in `title match`. A trailing comma in an object, a projection, an array, or a function argument list is dropped. Strings are kept as they are.
+`minify` is enabled by default in the loaders only (the TypeScript type is never minified). It strips comments, drops trailing commas, and collapses whitespace while preserving string literals and required token boundaries (such as `title match`).
 
-| `minify`                    | The loaders deliver the query                    |
-| --------------------------- | ------------------------------------------------ |
-| not set, `true`             | minified; the same as `{comments: false}`        |
-| `{comments: false}`         | minified, comments stripped                      |
-| `{comments: true}`, `false` | kept as written, comments and whitespace and all |
+| `minify`                    | Loader output                                     |
+| --------------------------- | ------------------------------------------------- |
+| unset, `true`               | Minified, comments stripped (`{comments: false}`) |
+| `{comments: false}`         | Minified, comments stripped                       |
+| `{comments: true}`, `false` | Kept as written, including comments & whitespace  |
 
-The minifier keeps nothing but the query's tokens, so keeping the comments keeps the query as written. Turn it off to send queries as you wrote them, for example to read them in logs:
+Disable minification (or keep comments, e.g. for Studio `findability-mvi` query metadata) in `tsconfig.json`:
 
 ```jsonc
 "options": {"schema": "./schema.json", "minify": {"comments": true}}
 ```
 
-groq-js can print a query back from its syntax tree, but that rewrites `count()` as `global::count()`, refuses a slice bound that is a parameter, and inlines `fn` definitions, so this does not use it.
+If a loader cannot find a `tsconfig.json` above a `.groq` file, it delivers the file as written.
 
-Only the loaders read `minify`; the content mapper ignores it. Because the type is never minified, it equals the delivered string only when `minify` keeps the query as written. A loader that finds no `tsconfig.json` above a `.groq` file has no options to read and delivers the file as it is.
+### Size impact
 
-## In the editor
+Measured on two representative queries with prepended custom functions:
 
-Hovering the import shows the query with the custom functions it calls prepended, twice. First comes the type, which TypeScript prints on one line in double quotes, with `\n` for each line break, and cuts short with `...` when it is long. No setting changes that: TypeScript reprints a string literal type the same way however the declaration spells it. Below the type is the declaration's doc comment, which holds the same text in a fenced `groq` block, line by line, and which the [Sanity VS Code extension](https://marketplace.visualstudio.com/items?itemName=sanity-io.vscode-sanity) highlights. That text is the query as written in its file, with each prepended function as written in its own file, comments and line breaks included. Nothing reformats it. A query that contains `*/` would end the doc comment, so its hover shows the type alone.
-
-This is the hover of `import search from './queries/search.groq'`, a Studio-shaped search query, shorter than the one [measured below](#what-minify-sends), in VS Code Insiders with TypeScript 7.1 (the TypeScript 7 extension, `js/ts.experimental.useTsgo`) and the Sanity extension.
-
-![Hover on a .groq import. Below the escaped type, the query on its own lines, as written: the function comment inside the braces, findability-mvi kept.](./docs/hover-query.png)
-
-`author::summary` is written like this, and `post::card` calls it:
-
-```groq
-fn author::summary($author) = $author->{
-  // The name and the slug a card shows.
-  name,
-  "slug": slug.current
-};
-```
-
-The comment stays inside the braces, which is where the file has it. The hover keeps `// findability-mvi:5`. The string the loaders deliver is separate, and [`minify`](#minify) decides it.
-
-### What minify sends
-
-Minify runs in the loaders only. The bytes below are the loader string for two fat queries, the custom functions they call already prepended. `{comments: true}` (and `minify: false`) keeps that text. The default, `{comments: false}`, is the minified text.
-
-| Query            | `{comments: true}` | `{comments: false}` | Smaller by          |
+| Query            | `{comments: true}` | `{comments: false}` | Reduction           |
 | ---------------- | -----------------: | ------------------: | ------------------- |
 | `search.groq`    |        3,344 bytes |         2,425 bytes | 919 bytes (27.5%)   |
 | `editorial.groq` |        3,551 bytes |         2,410 bytes | 1,141 bytes (32.1%) |
 
-`search.groq` is shaped like a Studio search query. Studio search stores meta on the query in comments prefixed `findability-mvi`. Keeping comments keeps those prefixes in the string. Stripping comments removes them.
+With `{comments: true}`, comments and formatting are preserved:
 
-With `{comments: true}` the prefixes are still in the query, and the function comment is still inside `author::summary`:
+![Loader string with comments kept](./docs/minify-comments-true.png)
 
-![Loader string with comments kept. findability-mvi:5 is still on the query.](./docs/minify-comments-true.png)
+With `{comments: false}` (the default), comments and extra whitespace are stripped:
 
-With `{comments: false}` the same string is minified. The prefixes are gone, and so is the comment inside the function. The words stay apart where they would otherwise run together, as in `title match`, and the text of strings is unchanged:
-
-![The same string minified. No findability-mvi prefix, and no function comment.](./docs/minify-comments-false.png)
-
-`editorial.groq` is a homepage query, featured and latest posts and the authors and categories they point at, and it shrinks the same way. Neither string is the hover type. The hover is the query as written, with the functions it calls prepended as written, and the loaders never change that text.
+![Loader string minified](./docs/minify-comments-false.png)
 
 ## Running the imports
 
-A `.groq` import needs one of this package's loaders, which deliver the file as a module whose default export is the query, with the custom functions it calls prepended and minified unless `minify` is turned off. Each is one line.
+At runtime, use one of this package's loaders to import `.groq` files as modules (with custom functions prepended and minification applied):
 
-| Runtime or bundler          | Setup                                                                   |
-| --------------------------- | ----------------------------------------------------------------------- |
-| Node 22.18+ and 24.11+      | `node --import @sanity-labs/groq-content-mapper/register main.ts`       |
-| Vite, Vitest, Rollup        | the Vite plugin                                                         |
-| Sanity Studio, App SDK apps | the Vite plugin, in `vite: {plugins: [groqFiles()]}` of `sanity.cli.ts` |
-| Next.js 16.3 and later      | `withGroqFiles`                                                         |
-| webpack, Rspack             | the loader, in a module rule                                            |
-| Jest                        | the Jest transformer                                                    |
+| Runtime or bundler          | Setup                                                             |
+| --------------------------- | ----------------------------------------------------------------- |
+| Node 22.18+ and 24.11+      | `node --import @sanity-labs/groq-content-mapper/register main.ts` |
+| Vite, Vitest, Rollup        | `@sanity-labs/groq-content-mapper/vite`                           |
+| Sanity Studio, App SDK apps | `vite: {plugins: [groqFiles()]}` in `sanity.cli.ts`               |
+| Next.js 16.3+               | `withGroqFiles` from `@sanity-labs/groq-content-mapper/next`      |
+| webpack, Rspack             | `@sanity-labs/groq-content-mapper/loader`                         |
+| Jest                        | `@sanity-labs/groq-content-mapper/jest`                           |
 
 ### Node
 
@@ -365,7 +322,7 @@ import {withGroqFiles} from '@sanity-labs/groq-content-mapper/next'
 export default withGroqFiles(nextConfig)
 ```
 
-`withGroqFiles` adds the loader to both Turbopack and the webpack Next bundles. It also replaces the type check `next build` runs, which does not pass `--runExternalCode` and so fails on every `.groq` import. The same check runs with the flag after the compile. If the config already sets `typescript.ignoreBuildErrors`, no check is run.
+`withGroqFiles` configures both Turbopack and webpack. It also replaces Next's built-in `next build` type-check (which omits `--runExternalCode`) with `tsc --noEmit --runExternalCode` in `compiler.runAfterProductionCompile`. If `typescript.ignoreBuildErrors` is already set, no type-check runs.
 
 ### webpack and Rspack
 
@@ -391,14 +348,16 @@ export default {
 
 ## Text imports
 
-`import query from './posts.groq' with {type: 'text'}`, the [standard text import](https://github.com/tc39/proposal-import-text), type-checks like a plain import. Bun, Deno, esbuild, webpack 5.102 and later, Rspack 1.7 and later, Rolldown with `moduleTypes: {'.groq': 'text'}` and Node 26.5 and later with `--experimental-import-text` run it with no setup. They deliver the file as it is, though: without the shared functions it calls, not minified, and without whatever this package adds to the query later. Their string is the file as written, so it equals the import's type only for a query that calls no custom function; a loader's string is minified by default, so it differs from the type, though the query and its results are the same. Where the file is a complete query of its own, it works; it is not the recommended way to import. Next.js and webpack hand a text import to the bundler even with the loader set up, while the Node preload and the Vite plugin still deliver the file through this package.
+`import query from './posts.groq' with {type: 'text'}` type-checks identically and runs natively (without a loader) in Bun, Deno, esbuild, webpack 5.102+, Rspack 1.7+, Rolldown (`moduleTypes: {'.groq': 'text'}`), and Node 26.5+ (`--experimental-import-text`).
+
+However, native text imports return the raw file contents—without prepending shared `functions` and without minification. Next.js and webpack bypass this package's loader for `with {type: 'text'}` imports, while the Node preload and Vite plugin still process them. Prefer plain imports with a loader when using shared functions or minification.
 
 ## Limitations
 
-- A comparison against `^` inside a filter or `[]{...}` over non-object elements, such as `tags[@ == ^.title]`, types its placeholder as `unknown`.
-- `include` has no negated globs: `!legacy` is the folder named `!legacy`. Use a deeper entry to give a subfolder another schema.
-- A file added where a `functions` glob would match it is picked up when the project is next opened, as by restarting `tsc --watch` or the editor's TypeScript server. Changes to files already matched are picked up at once.
-- TypeScript types a `.groq` file in the format of its package, so in a CommonJS package an `.mts` file that imports one sees a CommonJS module: its default import is typed as the module object, not the query. Import queries from `.ts` or `.cts` files there, or set `"type": "module"`.
+- Comparisons against `^` inside filters or `[]{...}` over non-object elements (e.g. `tags[@ == ^.title]`) type the parameter as `unknown`.
+- `include` does not support negated globs (`!legacy` matches a folder literally named `!legacy`); use a deeper entry to override a subfolder's schema.
+- New files matching a `functions` glob are picked up on the next project open (restart `tsc --watch` or the editor's TS server); edits to already-matched files apply immediately.
+- In a CommonJS package (without `"type": "module"`), an `.mts` file importing a `.groq` file sees a CommonJS module object as the default import. Import from `.ts`/`.cts` or set `"type": "module"`.
 
 ## License
 
