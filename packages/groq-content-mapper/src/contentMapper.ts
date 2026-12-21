@@ -7,9 +7,14 @@ import {
   type VirtualExtension,
 } from 'ts-content-mapper'
 
-import {withGroqFunctions} from './functions.js'
-import {generateGroqModule, GroqFileDiagnosticCode, renderGroqModule} from './groqModule.js'
-import {encodeSpan} from './helpers.js'
+import {isGroqFunctionsFile, withGroqFunctions} from './functions.js'
+import {
+  generateGroqModule,
+  GroqFileDiagnosticCode,
+  renderGroqModule,
+  renderSanityQueriesSupplemental,
+} from './groqModule.js'
+import {encodeSpan, normalizePrintablePath} from './helpers.js'
 import {
   parseGroqFilesOptions,
   type ResolvedGroqFiles,
@@ -72,10 +77,10 @@ export const groqContentMapper: ContentMapperDefinition<unknown, ResolvedGroqFil
       ({message, path}): OptionDiagnostic => ({code: INVALID_OPTION, messageText: message, path}),
     )
 
-    // Every schema's and functions file's path and content: a change to either reopens the project.
+    // Every schema's and functions file's path, options and content: a change reopens the project.
     const identity = createHash('sha256')
     for (const located of [resolved.fallback, ...resolved.scopes]) {
-      identity.update(`${located?.schemaPath ?? ''}\0`)
+      identity.update(`${located?.schemaPath ?? ''}\0${located?.overloadClientMethods ?? true}\0`)
       identity.update(located?.bytes ?? 'missing')
       identity.update('\0')
     }
@@ -93,6 +98,12 @@ export const groqContentMapper: ContentMapperDefinition<unknown, ResolvedGroqFil
   transform({content, fileName}, {positionEncoding, project: resolved, signal}) {
     signal.throwIfAborted()
     const root = resolved.root ?? dirname(fileName)
+    if (isGroqFunctionsFile(fileName, content, resolved.functions)) {
+      return {
+        extension: VIRTUAL_EXTENSION,
+        text: `// Source: ${normalizePrintablePath(root, fileName)}\nexport type {};\n\n`,
+      }
+    }
     const query = withGroqFunctions(content, resolved.functions.functions)
     const located = schemaFor(resolved, fileName)
     if (!located.schema) {
@@ -141,10 +152,24 @@ export const groqContentMapper: ContentMapperDefinition<unknown, ResolvedGroqFil
         start: failure.start,
       })
     }
+    const registerSanityQueries =
+      diagnostics.length === 0 && located.overloadClientMethods !== false
     return {
       ...(diagnostics.length > 0 ? {diagnostics} : {}),
       extension: VIRTUAL_EXTENSION,
       mappings,
+      ...(registerSanityQueries
+        ? {
+            supplemental: [
+              renderSanityQueriesSupplemental({
+                content,
+                filename: fileName,
+                positionEncoding,
+                query,
+              }),
+            ],
+          }
+        : {}),
       text: code,
     }
   },

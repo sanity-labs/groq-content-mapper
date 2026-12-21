@@ -1,0 +1,5 @@
+---
+'@sanity-labs/groq-content-mapper': minor
+---
+
+Register each typed `.groq` query on global `SanityQueries` in supplemental TypeScript output, keyed by the query text as written (with any called custom GROQ functions prepended as written), matching `sanity typegen`. Shared image and Portable Text helpers such as `InferImageValue<SanityQueries[keyof SanityQueries]>`, `InferValue<SanityQueries[keyof SanityQueries]>`, and `InferStrictComponents` work without maintaining a manual union of query response types, plain string-literal `client.fetch` calls resolve against `SanityQueries`, and hovering a `.groq` import continues to show only the query type and doc comment. Function-only `.groq` files (`fn ...;`) now emit an empty module with no diagnostics or `SanityQueries` entry when included in a TypeScript program, untyped `.groq` files omit `SanityQueries` so `unknown` never widens the union, and `overloadClientMethods: false` (top-level or per `schemas` entry) opts out of `SanityQueries` registration when multiple schemas hold identical query text with different result types.

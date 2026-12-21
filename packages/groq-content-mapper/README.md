@@ -1,10 +1,11 @@
 # @sanity-labs/groq-content-mapper
 
-Typed `.groq` file imports for TypeScript 7.1 and later. Import a `.groq` file as a string whose result and parameter types are inferred directly from your Sanity schema—no generated files and no globals.
+Typed `.groq` file imports for TypeScript 7.1 and later. Import a `.groq` file as a string whose result and parameter types are inferred directly from your Sanity schema—no generated files on disk.
 
 Beyond replacing Sanity TypeGen, it adds:
 
 - **Typed GROQ parameters, not just responses** — infers and checks `$param` types alongside `QueryResponse` on `client.fetch` (via `@sanity/client` [PR #1373](https://github.com/sanity-io/client/pull/1373)) and any helper reading the structural `GroqQuery` brand.
+- **Automatic `SanityQueries` registration** — registers each typed `.groq` query on global `SanityQueries` in supplemental TypeScript output (keyed by the query text, matching `sanity typegen`), so `InferImageValue<SanityQueries[keyof SanityQueries]>`, `InferValue<SanityQueries[keyof SanityQueries]>`, `InferStrictComponents`, and plain string-literal `client.fetch` calls work out of the box while `.groq` import hovers stay free of augmentation noise.
 - **Reusable custom GROQ functions (`fn`)** — author `fn` definitions in shared `.groq` files via `options.functions` and prepend only what each query calls, both in types and at runtime.
 - **Runtime GROQ query minifier** — the loaders strip comments and collapse whitespace by default (`options.minify`) for smaller payloads with identical behavior, and can be disabled with `minify: false` or `minify: {comments: true}` to keep queries and comments untouched.
 
@@ -149,6 +150,37 @@ import type {QueryResponse} from './postsBySearch.groq'
 export function PostList(props: {posts: QueryResponse}) {}
 ```
 
+### `SanityQueries`, `InferImageValue`, and `InferValue`
+
+Each typed `.groq` file also emits a supplemental TypeScript module that augments `globalThis.SanityQueries`—the same registry `sanity typegen` populates and `@sanity/client` / `next-sanity` read—keyed by the query as written (with any called custom functions prepended as written, never minified):
+
+```ts
+import type {QueryResponse} from './postsBySearch.groq'
+
+declare global {
+  interface SanityQueries {
+    '/* exact query text */': QueryResponse
+  }
+}
+```
+
+Because this augmentation lives in TypeScript 7.1's `supplemental` output rather than the primary `.groq` module, hovering a `.groq` import shows only the query type and doc comment. Shared image and Portable Text components work with `next-sanity`, `@sanity/image-url`, and `@portabletext/react` without maintaining a manual union of query results:
+
+```tsx
+import {
+  PortableText,
+  type InferStrictComponents,
+  type InferValue,
+  type SanityQueries,
+} from 'next-sanity'
+import {Image, type InferImageValue} from 'next-sanity/image'
+
+type ImageValue = InferImageValue<SanityQueries[keyof SanityQueries]>
+type PortableTextValue = InferValue<SanityQueries[keyof SanityQueries]>
+```
+
+Files that fail to type (missing schema, syntax error, empty file) and function-only `.groq` files (`fn ...;`) omit `SanityQueries` registration so `unknown` never widens `SanityQueries[keyof SanityQueries]`. Pass `"overloadClientMethods": false` (top-level or on a [`schemas`](#one-schema-per-folder) entry) to disable `SanityQueries` registration while keeping default-export inference and `QueryResponse` / `QueryParams`.
+
 ### Hover preview
 
 Hovering an imported query shows TypeScript's escaped string literal type followed by a fenced `groq` doc comment with the full, unformatted query (including any prepended custom functions), highlighted when the [Sanity VS Code extension](https://marketplace.visualstudio.com/items?itemName=sanity-io.vscode-sanity) is installed. Queries containing `*/` omit the doc comment.
@@ -236,6 +268,7 @@ For codebases querying multiple projects or datasets, map folders or globs to sc
 - A `.groq` file uses the deepest matching entry, falling back to top-level `schema` (or reporting a diagnostic if none is set).
 - `include` accepts globs using `/` separators (e.g. `src/**/blog/*.groq`, `src/*/shop`). A glob matching a directory includes everything under it; depth is measured by the path before the first wildcard, and ties go to the first entry listed.
 - `package.json` `imports` aliases (e.g. `"#queries/*": "./src/queries/*"`) resolve to the underlying file, so folder-based schemas still apply.
+- If two folders hold identical query text whose result types differ across schemas, TypeScript reports `TS2717` when merging global `SanityQueries`. Set `"overloadClientMethods": false` on one of the `schemas` entries (or top-level) to skip `SanityQueries` registration for that scope while keeping `QueryResponse`, `QueryParams`, and default-import inference.
 
 ## Custom GROQ functions
 

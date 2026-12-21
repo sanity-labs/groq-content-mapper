@@ -190,6 +190,8 @@ describe('TypeScript 7.1 content mapper', () => {
     expect(markdown).toContain(`const query: ${JSON.stringify(source)} & {`)
     expect(markdown).toContain(`\`\`\`groq\n${shown}\n\`\`\``)
     expect(markdown).toContain(') | order(_score desc) [$start...$end] {')
+    expect(markdown).not.toContain('SanityQueries')
+    expect(markdown).not.toContain('declare global')
   }, 120_000)
 
   test('reports a syntax error at the .groq file, with groq as the source', async () => {
@@ -473,5 +475,313 @@ export type _Cards = Expect<Equal<QueryResponse, Array<{card: {title: string | n
     await expect(runTsc71(dir)).rejects.toThrow(
       /postCards\.groq\(2,11\): error groq5: The custom GROQ functions cannot all be used:\n- Invalid function definition author::summary .*must be a projection/,
     )
+  }, 120_000)
+
+  test('merges SanityQueries in supplemental output for InferImageValue, InferValue and InferStrictComponents in tsc and tsc --lsp', async () => {
+    const mediaSchema = JSON.stringify([
+      {
+        attributes: {
+          _id: {type: 'objectAttribute', value: {type: 'string'}},
+          _type: {type: 'objectAttribute', value: {type: 'string', value: 'sanity.imageAsset'}},
+          url: {optional: true, type: 'objectAttribute', value: {type: 'string'}},
+        },
+        name: 'sanity.imageAsset',
+        type: 'document',
+      },
+      {
+        name: 'sanity.imageAsset.reference',
+        type: 'type',
+        value: {
+          attributes: {
+            _ref: {type: 'objectAttribute', value: {type: 'string'}},
+            _type: {type: 'objectAttribute', value: {type: 'string', value: 'reference'}},
+          },
+          dereferencesTo: 'sanity.imageAsset',
+          type: 'object',
+        },
+      },
+      {
+        attributes: {
+          _id: {type: 'objectAttribute', value: {type: 'string'}},
+          _type: {type: 'objectAttribute', value: {type: 'string', value: 'page'}},
+          avatar: {
+            optional: true,
+            type: 'objectAttribute',
+            value: {
+              attributes: {
+                _type: {type: 'objectAttribute', value: {type: 'string', value: 'image'}},
+                asset: {
+                  optional: true,
+                  type: 'objectAttribute',
+                  value: {name: 'sanity.imageAsset.reference', type: 'inline'},
+                },
+              },
+              type: 'object',
+            },
+          },
+          body: {
+            optional: true,
+            type: 'objectAttribute',
+            value: {
+              of: {
+                of: [
+                  {
+                    attributes: {
+                      _key: {type: 'objectAttribute', value: {type: 'string'}},
+                      _type: {type: 'objectAttribute', value: {type: 'string', value: 'block'}},
+                      children: {
+                        optional: true,
+                        type: 'objectAttribute',
+                        value: {
+                          of: {
+                            attributes: {
+                              _key: {type: 'objectAttribute', value: {type: 'string'}},
+                              _type: {
+                                type: 'objectAttribute',
+                                value: {type: 'string', value: 'span'},
+                              },
+                              text: {
+                                optional: true,
+                                type: 'objectAttribute',
+                                value: {type: 'string'},
+                              },
+                            },
+                            type: 'object',
+                          },
+                          type: 'array',
+                        },
+                      },
+                    },
+                    type: 'object',
+                  },
+                  {
+                    attributes: {
+                      _key: {type: 'objectAttribute', value: {type: 'string'}},
+                      _type: {type: 'objectAttribute', value: {type: 'string', value: 'callout'}},
+                      text: {type: 'objectAttribute', value: {type: 'string'}},
+                      tone: {
+                        type: 'objectAttribute',
+                        value: {
+                          of: [
+                            {type: 'string', value: 'info'},
+                            {type: 'string', value: 'warn'},
+                          ],
+                          type: 'union',
+                        },
+                      },
+                    },
+                    type: 'object',
+                  },
+                ],
+                type: 'union',
+              },
+              type: 'array',
+            },
+          },
+          coverImage: {
+            optional: true,
+            type: 'objectAttribute',
+            value: {
+              attributes: {
+                _type: {type: 'objectAttribute', value: {type: 'string', value: 'image'}},
+                alt: {optional: true, type: 'objectAttribute', value: {type: 'string'}},
+                asset: {
+                  optional: true,
+                  type: 'objectAttribute',
+                  value: {name: 'sanity.imageAsset.reference', type: 'inline'},
+                },
+              },
+              type: 'object',
+            },
+          },
+        },
+        name: 'page',
+        type: 'document',
+      },
+    ])
+
+    const dir = await setup()
+    await mkdir(join(dir, 'lib'), {recursive: true})
+    await mkdir(join(dir, 'queries'), {recursive: true})
+    await writeFile(join(dir, 'package.json'), '{"type": "module"}\n')
+    await writeFile(join(dir, 'schema.json'), mediaSchema)
+    // Function-only file under `"include": ["."]`: must produce zero diagnostics and no SanityQueries entry.
+    await writeFile(
+      join(dir, 'lib', 'image.groq'),
+      'fn image::withAlt($img) = $img{_type, asset, alt};\n',
+    )
+    await writeFile(
+      join(dir, 'queries', 'home.groq'),
+      '*[_type == "page"][0]{\n  "cover": image::withAlt(coverImage),\n  body\n}\n',
+    )
+    await writeFile(join(dir, 'queries', 'avatar.groq'), '*[_type == "page"][0]{avatar}\n')
+
+    const checkCode = `import homeQuery, {type QueryResponse as HomeResponse} from './queries/home.groq'
+import avatarQuery, {type QueryResponse as AvatarResponse} from './queries/avatar.groq'
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type Expect<T extends true> = T
+
+// Structural equivalents of @sanity/image-url InferImageValue and @portabletext/react InferValue / InferStrictComponents.
+type ReferenceTarget<T> = T[Extract<keyof T, symbol>]
+type IsImageAssetRef<T> = T extends {_ref: string} ? ('sanity.imageAsset' extends ReferenceTarget<T> ? true : false) : false
+type ExtractImages<T, Depth extends unknown[] = []> = Depth['length'] extends 6
+  ? never
+  : T extends null | undefined | string | number | boolean
+    ? never
+    : T extends readonly (infer Item)[]
+      ? ExtractImages<Item, [...Depth, unknown]>
+      : T extends {asset?: infer Asset}
+        ? true extends IsImageAssetRef<NonNullable<Asset>>
+          ? T
+          : {[K in keyof T]-?: ExtractImages<T[K], [...Depth, unknown]>}[keyof T]
+        : T extends object
+          ? {[K in keyof T]-?: ExtractImages<T[K], [...Depth, unknown]>}[keyof T]
+          : never
+type InferImageValue<T> = ExtractImages<T>
+
+type PortableTextSpan = {_type: 'span'; text?: string}
+type ExtractPortableText<T, Depth extends unknown[] = []> = Depth['length'] extends 6
+  ? never
+  : T extends readonly (infer Item)[]
+    ? Extract<Item, {_type: 'block'; children?: readonly PortableTextSpan[] | null}> extends never
+      ? ExtractPortableText<Item, [...Depth, unknown]>
+      : T
+    : T extends object
+      ? {[K in keyof T]-?: ExtractPortableText<T[K], [...Depth, unknown]>}[keyof T]
+      : never
+type InferValue<T> = ExtractPortableText<T>
+type CustomBlocks<V> = V extends readonly (infer Item)[] ? Exclude<Item, {_type: 'block'}> : never
+type InferStrictComponents<V> = {
+  types: {[B in CustomBlocks<V> as B extends {_type: infer K extends string} ? K : never]: (props: {value: B}) => string}
+}
+
+export type _MergedQueries = Expect<Equal<SanityQueries[keyof SanityQueries], HomeResponse | AvatarResponse>>
+export type ImageProp = InferImageValue<SanityQueries[keyof SanityQueries]>
+export type PortableValue = InferValue<SanityQueries[keyof SanityQueries]>
+export type ExpectedCover = Extract<NonNullable<NonNullable<HomeResponse>['cover']>, {_type: 'image'}>
+export type ExpectedAvatar = NonNullable<NonNullable<AvatarResponse>['avatar']>
+export type _ExactImageProp = Expect<Equal<ImageProp, ExpectedCover | ExpectedAvatar>>
+export type _ExactPortableValue = Expect<Equal<PortableValue, NonNullable<NonNullable<HomeResponse>['body']>>>
+export type _NotUnknown = Expect<Equal<unknown extends SanityQueries[keyof SanityQueries] ? true : false, false>>
+
+export const validComponents: InferStrictComponents<PortableValue> = {
+  types: {
+    callout: ({value}) => \`\${value.tone}: \${value.text}\`,
+  },
+}
+export const missingCallout: InferStrictComponents<PortableValue> = {
+  // @ts-expect-error callout handler is required by InferStrictComponents
+  types: {},
+}
+export const queries = [homeQuery, avatarQuery]
+`
+    await writeFile(join(dir, 'check.ts'), checkCode)
+    await writeFile(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            noEmit: true,
+            skipLibCheck: true,
+            strict: true,
+            target: 'ES2023',
+            types: [],
+          },
+          contentMappers: [{...ENTRY, options: {functions: 'lib/*.groq', schema: './schema.json'}}],
+          include: ['.'],
+        },
+        null,
+        2,
+      ),
+    )
+
+    expect(await runTsc71(dir)).toBe('')
+
+    const server = await startTs71(dir)
+    try {
+      const importHover = await server.ask<{contents?: {value?: string}}>(
+        'textDocument/hover',
+        'check.ts',
+        {position: positionOf(checkCode, 'homeQuery', 2)},
+        (result) => (result?.contents?.value ?? '').includes('__groqResult'),
+      )
+      expect(importHover?.contents?.value).toContain('fn image::withAlt($img)')
+      expect(importHover?.contents?.value).not.toContain('SanityQueries')
+      expect(importHover?.contents?.value).not.toContain('declare global')
+
+      const imagePropHover = await server.ask<{contents?: {value?: string}}>(
+        'textDocument/hover',
+        'check.ts',
+        {position: positionOf(checkCode, 'ImageProp', 2)},
+        (result) => (result?.contents?.value ?? '').includes('alt:'),
+      )
+      expect(imagePropHover?.contents?.value).toContain('alt: string | null')
+
+      for (const file of [
+        'check.ts',
+        'lib/image.groq',
+        'queries/home.groq',
+        'queries/avatar.groq',
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- sequential LSP requests on one stdio session
+        const report = await server.ask<{items: unknown[]}>(
+          'textDocument/diagnostic',
+          file,
+          {},
+          (result) => result !== null,
+        )
+        expect(report?.items).toEqual([])
+      }
+    } finally {
+      await server.close()
+    }
+  }, 120_000)
+
+  test('reports TS2717 at the .groq file when two schemas register different types for the same query, unless overloadClientMethods is false', async () => {
+    const dir = await setup()
+    await writeExampleProject(join(dir, 'blog'))
+    await mkdir(join(dir, 'shop'))
+    await writeFile(join(dir, 'shop', 'schema.json'), SHOP_SCHEMA)
+    // Same query text in both folders, yielding `Array<{sku: string; price: number}>` in shop and `Array<never>` in blog.
+    const sameQuery = '*[_type == "product"]{sku, price}\n'
+    await writeFile(join(dir, 'shop', 'products.groq'), sameQuery)
+    await writeFile(join(dir, 'blog', 'products.groq'), sameQuery)
+    await writeFile(join(dir, 'shop', 'check.ts'), SHOP_CHECK)
+    await writeFile(
+      join(dir, 'blog', 'productsCheck.ts'),
+      "import products, {type QueryResponse} from './products.groq'\nexport type Empty = QueryResponse\nexport const q: string = products\n",
+    )
+
+    const writeConfig = (overloadClientMethods?: boolean) =>
+      writeFile(
+        join(dir, 'tsconfig.json'),
+        exampleTsconfig({
+          contentMappers: [
+            {
+              ...ENTRY,
+              options: {
+                schemas: [
+                  {include: 'blog', schema: 'blog/schema.json'},
+                  {
+                    include: 'shop',
+                    ...(overloadClientMethods === undefined ? {} : {overloadClientMethods}),
+                    schema: 'shop/schema.json',
+                  },
+                ],
+              },
+            },
+          ],
+          files: ['blog/check.ts', 'blog/productsCheck.ts', 'shop/check.ts'],
+        }),
+      )
+
+    await writeConfig()
+    await expect(runTsc71(dir)).rejects.toThrow(/products\.groq\(1,1\): error TS2717/)
+
+    await writeConfig(false)
+    expect(await runTsc71(dir)).toBe('')
   }, 120_000)
 })
