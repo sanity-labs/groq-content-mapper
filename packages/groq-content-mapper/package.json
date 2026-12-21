@@ -52,7 +52,7 @@
     "watch": "tsdown --watch"
   },
   "dependencies": {
-    "@babel/generator": "^8.1.8",
+    "@babel/generator": "^8.1.9",
     "@babel/types": "^8.1.8",
     "@sanity/codegen": "8.3.6",
     "get-tsconfig": "catalog:",

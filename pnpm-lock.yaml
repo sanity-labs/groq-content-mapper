@@ -250,8 +250,8 @@ snapshots:
 		"packages/groq-content-mapper": {
 			"dependencies": {
 				"@babel/generator": {
-					"specifier": "^8.1.8",
-					"version": "8.1.8",
+					"specifier": "^8.1.9",
+					"version": "8.1.9",
 				},
 				"@babel/types": {
 					"specifier": "^8.1.8",
@@ -368,11 +368,11 @@ snapshots:
 			},
 		},
 
-		"@babel/generator@8.1.8": {
-			"integrity": "sha512-cc0SiuGKgdSOW4Mi8RUg2Z7LOwP+ZF+eBKb4C1gfHH+GPxYNLdyV6rjnDycX/t7pcaf08WUxFaUgPxOUc8TEKg==",
+		"@babel/generator@8.1.9": {
+			"integrity": "sha512-Xifz+mfkJT1FhZ2H5UhimkjQ1vn97uJPaKWL5UQcm7EIHFzIOiO39xuhjAS58oe/nT0xvNs96+B2rbuQ/Ydiqg==",
 			"engines": {"node": "^22.18.0 || >=24.11.0"},
 			"dependencies": {
-				"@babel/parser": "8.1.8",
+				"@babel/parser": "8.1.9",
 				"@babel/types": "8.1.8",
 				"@jridgewell/gen-mapping": "0.4.0-beta.0",
 				"@jridgewell/trace-mapping": "0.3.31",
@@ -645,8 +645,8 @@ snapshots:
 			},
 		},
 
-		"@babel/parser@8.1.8": {
-			"integrity": "sha512-vkFZwndN5f1M+pAPAYVqZo8G00Sc4UA3YnHfPbv5yKAgyPq6PwmDnX/W16/7cW3/p52EF1S6aoh+Ex8oSEGo3w==",
+		"@babel/parser@8.1.9": {
+			"integrity": "sha512-TzWdWYNtpmAFzJ/CVivK0FpOSUuh0DpYrPYFPp7jFv3TzNEmPJwLDtPXLx/4owCcQPQTdvIFJDRIl6Xpf5fmXw==",
 			"engines": {"node": "^22.18.0 || >=24.11.0"},
 			"hasBin": true,
 			"dependencies": {
