@@ -20,4 +20,7 @@ export default defineConfig({
   // `exports` points at the build, not the sources: Node runs `register` from it and TypeScript
   // runs the content mapper from it, in this repository's tests as in a project.
   exports: {devExports: false, exclude: [/^nodeHooks$/, /^bin\//]},
+  // `package.json#sideEffects` is kept by hand: `register` is imported only for the hooks it
+  // installs, which the computed value, made from CSS imports alone, would drop.
+  sideEffects: false,
 }) satisfies Promise<UserConfig>
