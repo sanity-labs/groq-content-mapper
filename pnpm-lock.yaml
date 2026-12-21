@@ -240,7 +240,7 @@ snapshots:
 					"version": "0.84.0",
 				},
 				"oxlint": {
-					"specifier": "^1.98.0",
+					"specifier": "^1.99.0",
 					"version": "1.99.0",
 				},
 				"oxlint-tsgolint": {
