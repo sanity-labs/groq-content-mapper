@@ -309,7 +309,7 @@ snapshots:
 					"version": "5.1.2",
 				},
 				"webpack": {
-					"specifier": "^5.113.0",
+					"specifier": "^5.114.1",
 					"version": "5.114.1",
 				},
 			},
