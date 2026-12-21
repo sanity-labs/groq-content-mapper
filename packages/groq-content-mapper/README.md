@@ -157,52 +157,56 @@ Hovering an imported query shows TypeScript's escaped string literal type follow
 
 ## Oxlint
 
-`oxlint` works out of the box alongside `@sanity-labs/groq-content-mapper` for standard linting:
+For type-aware linting (`--type-aware`) and compiler diagnostics (`--type-check`) alongside `contentMappers`, use [`tsrs`](https://www.npmjs.com/package/tsrs) 7.1.0+ as Oxlint's type-aware backend and set `TSRS_LINT_RUN_EXTERNAL_CODE=1`:
 
 ```sh
-oxlint
+npm install -D oxlint tsrs
 ```
-
-### `--type-aware` and `--type-check`
-
-Oxlint's type-aware flags require `oxlint-tsgolint` and invoke TypeScript 7's native compiler (`tsgolint`):
-
-- `oxlint --type-aware` (or `"options": {"typeAware": true}` in `.oxlintrc.json`) runs lint rules that require type information.
-- `oxlint --type-aware --type-check` (or `"options": {"typeAware": true, "typeCheck": true}`) also reports TypeScript compiler diagnostics. `--type-check` requires `--type-aware`.
-
-**Current limitation:** `oxlint` and `oxlint-tsgolint` do not pass `--runExternalCode` to TypeScript. When `tsconfig.json` has a `contentMappers` entry, both `oxlint --type-aware` and `oxlint --type-aware --type-check` fail with:
-
-```text
-error typescript(tsconfig-error): Invalid tsconfig
-help: Content mappers require the '--runExternalCode' command line flag to be enabled.
-```
-
-Passing `--tsconfig` to `oxlint` does not bypass this because `--tsconfig` only overrides import resolution; `oxlint-tsgolint` still discovers `tsconfig.json`.
-
-**Recommended setup:** run `oxlint` without `--type-aware` / `--type-check` for packages that use `contentMappers`, and run `tsc --noEmit --runExternalCode` for type-checking:
 
 ```jsonc
 // package.json
 {
   "scripts": {
-    "lint": "oxlint",
-    "typecheck": "tsc --noEmit --runExternalCode",
+    "oxlint": "TSRS_LINT_RUN_EXTERNAL_CODE=1 oxlint --type-aware --type-check",
   },
 }
 ```
+
+- `--type-aware` runs lint rules that require type information.
+- `--type-check` also reports TypeScript compiler diagnostics (requires `--type-aware`).
+
+If you enable both in `oxlint.config.ts` or `.oxlintrc.json`, omit the CLI flags and keep the environment variable:
 
 ```jsonc
 // .oxlintrc.json
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "options": {
-    "typeAware": false,
-    "typeCheck": false,
+    "typeAware": true,
+    "typeCheck": true,
   },
 }
 ```
 
-In a monorepo, keep `contentMappers` in the `tsconfig.json` of packages that import `.groq` files and exclude those packages from type-aware `oxlint` runs.
+```jsonc
+// package.json
+{
+  "scripts": {
+    "oxlint": "TSRS_LINT_RUN_EXTERNAL_CODE=1 oxlint",
+  },
+}
+```
+
+Without `TSRS_LINT_RUN_EXTERNAL_CODE=1` (or with `oxlint-tsgolint` instead of `tsrs`), TypeScript rejects `contentMappers` in `tsconfig.json` because `--runExternalCode` is not enabled.
+
+If you build declaration files with `tsdown`, enable external code there too:
+
+```ts
+// tsdown.config.ts
+export default defineConfig({
+  dts: {tsgo: {runExternalCode: true}},
+})
+```
 
 ## One schema per folder
 
