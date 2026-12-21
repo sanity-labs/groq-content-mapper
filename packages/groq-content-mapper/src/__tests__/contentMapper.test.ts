@@ -2,7 +2,7 @@ import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-import {type SpanMapping} from 'ts-content-mapper'
+import {SpanMapFeature, type SpanMapping} from 'ts-content-mapper'
 import {afterEach, describe, expect, test} from 'vitest'
 
 import {DIAGNOSTIC_SOURCE} from '../contentMapper.js'
@@ -29,6 +29,7 @@ interface Transformed {
 
   diagnostics?: {code: number; length: number; messageText: string; start: number}[]
   mappings?: SpanMapping[]
+  supplemental?: {extension: string; mappings?: SpanMapping[]; text: string}[]
 }
 
 interface Opened {
@@ -119,6 +120,24 @@ describe('ContentMapper', () => {
     expect(transformed.text).toContain('// Source: src/postBySlug.groq')
     expect(transformed.text).toContain('slug: string;')
     expect(transformed.text).toContain('export default query;')
+    expect(transformed.text).not.toContain('SanityQueries')
+    expect(transformed.text).not.toContain('declare global')
+    expect(transformed.supplemental).toEqual([
+      {
+        extension: '.ts',
+        mappings: [
+          [
+            expect.any(Number),
+            JSON.stringify(content).length,
+            0,
+            0,
+            expect.any(Number),
+            SpanMapFeature.None,
+          ],
+        ],
+        text: `import type {QueryResponse} from "./postBySlug.groq";\n\ndeclare global {\n  interface SanityQueries {\n    ${JSON.stringify(content)}: QueryResponse;\n  }\n}\n\n`,
+      },
+    ])
     // `title` and `slug` are mapped to the query, character for character.
     const mapped = transformed.mappings?.map(([start, length, from, fromLength]) => [
       transformed.text.slice(start, start + length),
@@ -233,6 +252,16 @@ describe('ContentMapper', () => {
       expect.objectContaining({code: GroqFileDiagnosticCode.SyntaxError, start: 1}),
     ])
     expect(transformed.text).toContain('export default query;')
+    expect(transformed.supplemental).toBeUndefined()
+
+    const empty = await mapper.transform({
+      content: '   \n',
+      fileName: join(dir, 'empty.groq'),
+    })
+    expect(empty.diagnostics).toEqual([
+      expect.objectContaining({code: GroqFileDiagnosticCode.EmptyFile}),
+    ])
+    expect(empty.supplemental).toBeUndefined()
   })
 
   test('reports a missing schema file on every file, and keeps the imports resolving', async () => {
@@ -262,6 +291,7 @@ describe('ContentMapper', () => {
     expect(transformed.text).toContain('export type QueryResponse = unknown;')
     expect(transformed.text).toContain('export type QueryParams = Record<string, unknown>;')
     expect(transformed.text).toContain('export default query;')
+    expect(transformed.supplemental).toBeUndefined()
   })
 
   test('reports malformed options at their path and still opens the project', async () => {
@@ -404,6 +434,9 @@ describe('ContentMapper', () => {
     expect(transformed.diagnostics).toBeUndefined()
     const query = `fn author::name($author) =\n  $author->{ name };\n${postFn.trimEnd()}\n${content}`
     expect(transformed.text).toContain(literal(query))
+    expect(transformed.supplemental?.[0]?.text).toContain(
+      `${JSON.stringify(query)}: QueryResponse;`,
+    )
     expect(transformed.text).toMatch(
       /card: \{\s*title: string \| null;\s*author: \{\s*name: string \| null;\s*\} \| null;\s*\};/,
     )
@@ -438,6 +471,9 @@ describe('ContentMapper', () => {
       })
       expect(transformed.diagnostics).toBeUndefined()
       expect(transformed.text).toContain('title: string | null;')
+      expect(transformed.supplemental?.[0]?.text).toContain(
+        `${JSON.stringify(content)}: QueryResponse;`,
+      )
       return transformed.text
     }
     const asWritten = literal(content)
@@ -501,6 +537,175 @@ describe('ContentMapper', () => {
         ...at,
       },
     ])
+  })
+
+  test('emits an empty module with no diagnostics or SanityQueries entry for function-only .groq files', async () => {
+    const fnContent = 'fn image::withAlt($img) = $img{asset, alt};\n'
+    const dir = await project({
+      'lib/configured.groq': fnContent,
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {
+        functions: 'lib/configured.groq',
+        schemas: [{include: 'queries', schema: './schema.json'}],
+      },
+    })
+
+    // Both a configured functions file and a standalone function-only file outside `schemas`
+    // produce a clean empty module rather than `groq2` or `SchemaUnavailable`.
+    await Promise.all(
+      ['lib/configured.groq', 'lib/standalone.groq'].map(async (file) => {
+        const transformed = await mapper.transform({
+          content: fnContent,
+          fileName: join(dir, file),
+        })
+        expect(transformed).toEqual({
+          extension: '.ts',
+          text: `// Source: ${file}\nexport type {};\n\n`,
+        })
+      }),
+    )
+
+    // A file that defines a local function AND runs a query is still typed as a query.
+    const withQuery = await mapper.transform({
+      content: `${fnContent}*[_type == "post"]{title}\n`,
+      fileName: join(dir, 'queries', 'posts.groq'),
+    })
+    expect(withQuery.diagnostics).toBeUndefined()
+    expect(withQuery.text).toContain('title: string | null;')
+    expect(withQuery.supplemental).toHaveLength(1)
+  })
+
+  test('keeps typing a query that a functions glob matches, while reporting the option', async () => {
+    const dir = await project({
+      'lib/posts.groq': '*[_type == "post"]{title}\n',
+      'lib/helpers.groq': 'fn post::card($post) = $post{slug};\n',
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    const opened = await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {functions: 'lib/*.groq', schema: './schema.json'},
+    })
+    expect(opened.optionDiagnostics).toEqual([
+      {
+        code: 1,
+        messageText: expect.stringContaining(join(dir, 'lib', 'posts.groq')),
+        path: ['functions'],
+      },
+    ])
+
+    const transformed = await mapper.transform({
+      content: '*[_type == "post"]{title}\n',
+      fileName: join(dir, 'lib', 'posts.groq'),
+    })
+    expect(transformed.text).toContain('title: string | null;')
+    expect(transformed.supplemental).toHaveLength(1)
+  })
+
+  test('keeps a syntax error in a query that a functions glob matches', async () => {
+    const brokenQuery = '*[_type == ]{title}\n'
+    const dir = await project({
+      'lib/broken.groq': brokenQuery,
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {functions: 'lib/*.groq', schema: './schema.json'},
+    })
+
+    const transformed = await mapper.transform({
+      content: brokenQuery,
+      fileName: join(dir, 'lib', 'broken.groq'),
+    })
+    expect(transformed.diagnostics).toEqual(
+      expect.arrayContaining([expect.objectContaining({code: GroqFileDiagnosticCode.SyntaxError})]),
+    )
+    expect(transformed.text).not.toContain('export type {};')
+  })
+
+  test('emits an empty module with no diagnostics for a configured functions file with a broken definition', async () => {
+    const brokenContent = 'fn post::card($post) = $post{slug}\n'
+    const dir = await project({
+      'lib/broken.groq': brokenContent,
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    const opened = await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {functions: 'lib/broken.groq', schema: './schema.json'},
+    })
+    expect(opened.optionDiagnostics).toEqual([
+      {
+        code: 1,
+        messageText: expect.stringContaining('has no ";" to end it'),
+        path: ['functions'],
+      },
+    ])
+
+    const transformed = await mapper.transform({
+      content: brokenContent,
+      fileName: join(dir, 'lib', 'broken.groq'),
+    })
+    expect(transformed).toEqual({
+      extension: '.ts',
+      text: '// Source: lib/broken.groq\nexport type {};\n\n',
+    })
+  })
+
+  test('skips SanityQueries supplemental output when overloadClientMethods is false, and updates configIdentity', async () => {
+    const dir = await project({
+      'blog/schema.json': await readFile(SCHEMA, 'utf8'),
+      'shop/schema.json': SHOP_SCHEMA,
+    })
+    const mapper = await startMapper()
+    const on = await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {schema: './blog/schema.json'},
+      projectHandle: 'toggle',
+    })
+    const off = await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {overloadClientMethods: false, schema: './blog/schema.json'},
+      projectHandle: 'toggle',
+    })
+    expect(off.configIdentity).not.toBe(on.configIdentity)
+    const untagged = await mapper.transform({
+      content: '*[_type == "post"]{title}',
+      fileName: join(dir, 'posts.groq'),
+      projectHandle: 'toggle',
+    })
+    expect(untagged.text).toContain('title: string | null;')
+    expect(untagged.supplemental).toBeUndefined()
+
+    // A `schemas` entry overrides the top-level setting for its folder.
+    await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {
+        overloadClientMethods: false,
+        schemas: [
+          {include: 'blog', overloadClientMethods: true, schema: './blog/schema.json'},
+          {include: 'shop', schema: './shop/schema.json'},
+        ],
+      },
+      projectHandle: 'scoped',
+    })
+    const blog = await mapper.transform({
+      content: '*[_type == "post"]{title}',
+      fileName: join(dir, 'blog', 'posts.groq'),
+      projectHandle: 'scoped',
+    })
+    expect(blog.supplemental).toHaveLength(1)
+    const shop = await mapper.transform({
+      content: '*[_type == "product"]{sku}',
+      fileName: join(dir, 'shop', 'products.groq'),
+      projectHandle: 'scoped',
+    })
+    expect(shop.supplemental).toBeUndefined()
   })
 
   test('fails requests before initialize, and for a project it never opened', async () => {

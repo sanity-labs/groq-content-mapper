@@ -103,7 +103,8 @@ describe('parseGroqFilesOptions', () => {
         path: ['schemas', 1, 'schema'],
       },
       {
-        message: 'Unknown key "typo". A "schemas" entry has "include" and "schema".',
+        message:
+          'Unknown key "typo". A "schemas" entry has "include", "schema" and optional "overloadClientMethods".',
         path: ['schemas', 2, 'typo'],
       },
       {
@@ -160,8 +161,36 @@ describe('parseGroqFilesOptions', () => {
     expect(parseGroqFilesOptions({minimize: true, schema: 's.json'}).issues).toEqual([
       {
         message:
-          'Unknown option "minimize". The options are "schema", "schemas", "functions" and "minify".',
+          'Unknown option "minimize". The options are "schema", "schemas", "functions", "minify" and "overloadClientMethods".',
         path: ['minimize'],
+      },
+    ])
+    for (const overloadClientMethods of [true, false]) {
+      expect(parseGroqFilesOptions({overloadClientMethods, schema: 's.json'})).toEqual({
+        issues: [],
+        options: {overloadClientMethods, schema: 's.json'},
+      })
+      expect(
+        parseGroqFilesOptions({
+          schemas: [{include: 'src', overloadClientMethods, schema: 's.json'}],
+        }),
+      ).toEqual({
+        issues: [],
+        options: {schemas: [{include: 'src', overloadClientMethods, schema: 's.json'}]},
+      })
+    }
+    expect(parseGroqFilesOptions({overloadClientMethods: 'no', schema: 's.json'}).issues).toEqual([
+      {message: '"overloadClientMethods" must be true or false.', path: ['overloadClientMethods']},
+    ])
+    expect(
+      parseGroqFilesOptions({
+        schema: 's.json',
+        schemas: [{include: 'src', overloadClientMethods: 1, schema: 's.json'}],
+      }).issues,
+    ).toEqual([
+      {
+        message: '"overloadClientMethods" must be true or false.',
+        path: ['schemas', 0, 'overloadClientMethods'],
       },
     ])
   })
@@ -172,7 +201,7 @@ describe('parseGroqFilesOptions', () => {
         issues: [
           {
             message:
-              'Unknown option "prettify". The options are "schema", "schemas", "functions" and "minify".',
+              'Unknown option "prettify". The options are "schema", "schemas", "functions", "minify" and "overloadClientMethods".',
             path: ['prettify'],
           },
         ],

@@ -21,6 +21,13 @@ export interface GroqFilesSchema {
    * so a nested folder can have a schema of its own. Of equally long ones, the first listed wins.
    */
   include: string | string[]
+  /**
+   * Register each typed `.groq` file in this folder on global `SanityQueries`, keyed by its
+   * query text, overriding the top-level `overloadClientMethods` option. Defaults to `true`.
+   * Set to `false` when two `schemas` folders hold the same query text with different result
+   * types, which would otherwise conflict in `SanityQueries` (`TS2717`).
+   */
+  overloadClientMethods?: boolean
   /** The file `sanity schema extract` writes, relative to the tsconfig. */
   schema: string
 }
@@ -50,6 +57,14 @@ export interface GroqFilesOptions {
    * A text import that a runtime or bundler handles itself delivers the file as it is.
    */
   minify?: boolean | GroqMinifyOptions
+  /**
+   * Register each typed `.groq` file on global `SanityQueries` in supplemental TypeScript
+   * output, keyed by the query text as written (with any called custom functions prepended as
+   * written), matching `sanity typegen`. Defaults to `true`. Set to `false` (here or on a
+   * `schemas` entry) to keep `QueryResponse`, `QueryParams`, and default-import inference
+   * without augmenting `SanityQueries`.
+   */
+  overloadClientMethods?: boolean
   /** The schema for every `.groq` file no `schemas` entry claims. */
   schema?: string
   /**
@@ -85,15 +100,16 @@ export function resolveMinify(minify: GroqFilesOptions['minify']): Required<Groq
 const pathString = (name: string) =>
   v.pipe(v.string(`${name} must be a path.`), v.nonEmpty(`${name} must not be empty.`))
 
-const ENTRY_KEYS = '"include" and "schema"'
+const REQUIRED_ENTRY_KEYS = '"include" and "schema"'
+const ENTRY_KEYS = '"include", "schema" and optional "overloadClientMethods"'
 
-const OPTION_KEYS = new Set(['functions', 'minify', 'schema', 'schemas'])
+const OPTION_KEYS = new Set(['functions', 'minify', 'overloadClientMethods', 'schema', 'schemas'])
 
 const schemaEntry: v.GenericSchema<unknown, GroqFilesSchema> = v.pipe(
   // valibot takes an array for an object.
   v.custom<Record<string, unknown>>(
     isRecord,
-    `A "schemas" entry must be an object with ${ENTRY_KEYS}.`,
+    `A "schemas" entry must be an object with ${REQUIRED_ENTRY_KEYS}.`,
   ),
   v.strictObject(
     {
@@ -107,12 +123,15 @@ const schemaEntry: v.GenericSchema<unknown, GroqFilesSchema> = v.pipe(
         ],
         '"include" must be a folder, a glob, or a list of them.',
       ),
+      overloadClientMethods: v.optional(
+        v.boolean('"overloadClientMethods" must be true or false.'),
+      ),
       schema: pathString('"schema"'),
     },
     (issue) =>
       issue.expected === 'never'
         ? `Unknown key "${String(issue.input)}". A "schemas" entry has ${ENTRY_KEYS}.`
-        : `${issue.expected} is required: a "schemas" entry has ${ENTRY_KEYS}.`,
+        : `${issue.expected} is required: a "schemas" entry has ${REQUIRED_ENTRY_KEYS}.`,
   ),
 )
 
@@ -170,6 +189,7 @@ export function parseGroqFilesOptions(input: unknown): {
   const record: Record<string, unknown> & {
     functions?: unknown
     minify?: unknown
+    overloadClientMethods?: unknown
     schema?: unknown
     schemas?: unknown
   } = input ?? {}
@@ -177,12 +197,22 @@ export function parseGroqFilesOptions(input: unknown): {
   for (const key of Object.keys(record)) {
     if (!OPTION_KEYS.has(key)) {
       issues.push({
-        message: `Unknown option "${key}". The options are "schema", "schemas", "functions" and "minify".`,
+        message: `Unknown option "${key}". The options are "schema", "schemas", "functions", "minify" and "overloadClientMethods".`,
         path: [key],
       })
     }
   }
   if (record.minify !== undefined) parseMinify(record.minify, options, issues)
+  if (record.overloadClientMethods !== undefined) {
+    if (typeof record.overloadClientMethods === 'boolean') {
+      options.overloadClientMethods = record.overloadClientMethods
+    } else {
+      issues.push({
+        message: '"overloadClientMethods" must be true or false.',
+        path: ['overloadClientMethods'],
+      })
+    }
+  }
   if (record.functions !== undefined) {
     const parsed = v.safeParse(functionsOption, record.functions)
     if (parsed.success) options.functions = parsed.output
@@ -268,6 +298,8 @@ export interface GroqFileSchema {
   bytes?: Buffer
   /** Why `schema` is absent. */
   error?: string
+  /** Whether `.groq` files typed against this schema augment global `SanityQueries`. */
+  overloadClientMethods?: boolean
   schema?: SchemaType
   /** The schema file, absolute. */
   schemaPath?: string
@@ -322,13 +354,25 @@ export async function resolveGroqFiles({
     return loadSchema(located, signal)
   }
 
-  const fallback = options.schema === undefined ? undefined : await load(options.schema)
+  const defaultOverload = options.overloadClientMethods
+  const fallback =
+    options.schema === undefined
+      ? undefined
+      : Object.assign(
+          await load(options.schema),
+          defaultOverload === undefined ? {} : {overloadClientMethods: defaultOverload},
+        )
   const scopes = await Promise.all(
     (options.schemas ?? []).map(async (entry): Promise<ScopedSchema> => {
       const includes = (Array.isArray(entry.include) ? entry.include : [entry.include]).flatMap(
         (include) => compileInclude(include, root) ?? [],
       )
-      return Object.assign(await load(entry.schema), {includes})
+      const overload = entry.overloadClientMethods ?? defaultOverload
+      return Object.assign(
+        await load(entry.schema),
+        {includes},
+        overload === undefined ? {} : {overloadClientMethods: overload},
+      )
     }),
   )
 

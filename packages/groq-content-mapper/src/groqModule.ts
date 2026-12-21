@@ -1,8 +1,11 @@
+import {basename} from 'node:path'
+
 import {generate} from '@babel/generator'
 import * as t from '@babel/types'
 import {GroqSyntaxError, type SchemaType, typeEvaluate} from 'groq-js'
 import {
   MappedCodeBuilder,
+  type MappedOutput,
   type PositionEncoding,
   SpanMapFeature,
   type SpanMapping,
@@ -401,6 +404,40 @@ export function renderGroqModule(
 
   const ast = t.program(body)
   return {ast, ...printMapped(body, targets, content, options.positionEncoding)}
+}
+
+/**
+ * Supplemental TypeScript output that registers a typed `.groq` query on global `SanityQueries`,
+ * keyed by `query` (matching `sanity typegen`), while keeping the primary `.groq` module free of
+ * augmentation noise when hovered.
+ *
+ * `declare global` is used without `declare module '@sanity/client'`: `@sanity/client` 7+ and 8+
+ * (and `next-sanity`) extend `globalThis.SanityQueries` directly, while a `declare module` in a
+ * `.ts` file fails with `TS2664` whenever `@sanity/client` is not directly resolvable from the
+ * `.groq` file. The property key is anchored at the start of `content` with language-service
+ * features disabled so compiler errors such as `TS2717` point at the `.groq` file without
+ * intercepting hovers or navigation.
+ */
+export function renderSanityQueriesSupplemental({
+  content,
+  filename,
+  positionEncoding,
+  query,
+}: {
+  content: string
+  filename: string
+  positionEncoding?: PositionEncoding
+  query: string
+}): MappedOutput {
+  const specifier = generate(t.stringLiteral(`./${basename(filename)}`)).code
+  const key = generate(t.stringLiteral(query)).code
+  const builder = new MappedCodeBuilder(content, {positionEncoding})
+  builder.append(
+    `import type {${QUERY_RESPONSE}} from ${specifier};\n\ndeclare global {\n  interface SanityQueries {\n    `,
+  )
+  builder.appendAnchored(key, 0, SpanMapFeature.None)
+  builder.append(`: ${QUERY_RESPONSE};\n  }\n}\n\n`)
+  return builder.build('.ts')
 }
 
 /** A name in the module that TypeScript can show in the `.groq` file. */

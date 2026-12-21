@@ -59,7 +59,7 @@ export function compileInclude(
 }
 
 /** Resolved, without a trailing separator, and case-folded where the file system is. */
-function normalizePath(file: string, platform: NodeJS.Platform): string {
+export function normalizePath(file: string, platform: NodeJS.Platform = process.platform): string {
   const resolved = (platform === 'win32' ? win32 : posix).resolve(file)
   return foldsCase(platform) ? resolved.toLowerCase() : resolved
 }

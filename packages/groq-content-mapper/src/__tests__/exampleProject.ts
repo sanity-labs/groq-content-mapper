@@ -301,7 +301,7 @@ import * as postsModule from './queries/posts.groq'
 // A type-only import is erased, so it needs no loader.
 import type {QueryParams as SlugParams, QueryResponse as SlugResponse} from './queries/postBySlug.groq'
 import type {QueryParams as PostsParams, QueryResponse as PostsResponse} from './queries/posts.groq'
-import type {QueryParams as RoleParams} from './queries/postsByRole.groq'
+import type {QueryParams as RoleParams, QueryResponse as RoleResponse} from './queries/postsByRole.groq'
 import type {QueryParams as SearchParams, QueryResponse as SearchResponse} from './queries/postsBySearch.groq'
 import type {QueryParams as TagsParams, QueryResponse as TagsResponse} from './queries/postsByTags.groq'
 
@@ -357,13 +357,18 @@ export const wrongRole = {role: 'guest'} satisfies RoleParams
 // @ts-expect-error this query declares no params
 export const paramsForNone = {type: 'post'} satisfies PostsParams
 
-// Two files with the same query text are interchangeable, and nothing is registered globally.
+// Two files with the same query text are interchangeable, and their SanityQueries entries merge.
 export type _SameAgain = Expect<Equal<typeof posts, typeof postsAgain>>
 export type _OnlyDefault = Expect<Equal<keyof typeof postsModule, 'default'>>
-declare global {
-  interface SanityQueries {}
-}
-export type _NotRegistered = Expect<Equal<keyof SanityQueries, never>>
+export type _RegisteredPosts = Expect<Equal<SanityQueries[typeof postsText], PostsResponse>>
+export type _RegisteredAll = Expect<
+  SlugResponse | PostsResponse | RoleResponse | SearchResponse | TagsResponse extends SanityQueries[keyof SanityQueries]
+    ? true
+    : false
+>
+export type _RegisteredNotUnknown = Expect<
+  Equal<unknown extends SanityQueries[keyof SanityQueries] ? true : false, false>
+>
 
 // What @sanity/client resolves once it reads the brand (sanity-io/client#1373).
 type Any = any
@@ -395,14 +400,16 @@ export async function fetched() {
   // @ts-expect-error the role is an enum
   await client.fetch(postsByRole, {role: 'guest'})
   const plain = await client.fetch(postsText)
-  return {all, byRole, byTags, found, one, plain}
+  const unmapped = await client.fetch('*[_type == "other"]')
+  return {all, byRole, byTags, found, one, plain, unmapped}
 }
 type Fetched = Awaited<ReturnType<typeof fetched>>
 export type _FetchedSearch = Expect<Equal<Fetched['found'], SearchResponse>>
 export type _FetchedOne = Expect<Equal<Fetched['one'], SlugResponse>>
 export type _FetchedAll = Expect<Equal<Fetched['all'], PostsResponse>>
 export type _FetchedTags = Expect<Equal<Fetched['byTags'], TagsResponse>>
-export type _FetchedPlain = Expect<Equal<Fetched['plain'], any>>
+export type _FetchedPlain = Expect<Equal<Fetched['plain'], PostsResponse>>
+export type _FetchedUnmapped = Expect<Equal<Fetched['unmapped'], any>>
 export type _ClientReturn = Expect<Equal<ClientReturn<typeof postsBySearch>, SearchResponse>>
 export type _ClientParams = Expect<Equal<ClientParams<typeof postsBySearch>, SearchParams>>
 export type _ClientParamsNone = Expect<Equal<ClientParams<typeof posts>, Record<string, never>>>

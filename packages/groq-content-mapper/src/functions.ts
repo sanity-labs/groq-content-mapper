@@ -4,8 +4,9 @@ import {isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {parse} from 'groq-js'
 import picomatch from 'picomatch'
 
-import {parseCalls, parseDefinitions} from './groqParser.js'
+import {NOT_A_DEFINITION, parseCalls, parseDefinitions} from './groqParser.js'
 import {getMessage} from './helpers.js'
+import {normalizePath} from './include.js'
 import type {GroqFilesOptionIssue} from './schemas.js'
 
 export {minifyGroq} from './groqParser.js'
@@ -133,6 +134,32 @@ export function withGroqFunctions(query: string, functions: Map<string, GroqFunc
   const needed = called(parsed.calls, functions, new Set(parsed.defines))
   if (needed.length === 0) return query
   return `${needed.map((fn) => fn.source).join('\n')}\n${query}`
+}
+
+/**
+ * Whether a `.groq` file holds custom function definitions rather than a query: either the
+ * `functions` option named it and it holds no query (`loadGroqFunctions` already reports the
+ * problems in it), or its content consists solely of valid `fn` definitions. Such files export no
+ * query and register nothing on `SanityQueries`.
+ */
+export function isGroqFunctionsFile(
+  fileName: string,
+  content: string,
+  loaded: LoadedGroqFunctions,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const target = normalizePath(fileName, platform)
+  const parsed = parseDefinitions(content)
+  if ([...loaded.files.keys()].some((file) => normalizePath(file, platform) === target)) {
+    return !parsed.problems.some(({message}) => message.startsWith(NOT_A_DEFINITION))
+  }
+  if (parsed.definitions.length === 0 || parsed.problems.length > 0) return false
+  try {
+    parse(withGroqFunctions(`${content}\nnull`, loaded.functions))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** The custom functions `fn` calls, directly or not, each after what it calls. */
