@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
 
-import {calls, definitions, initSync, minimize} from '../wasm/groq.js'
+import {calls, definitions, initSync, minimize, spans} from '../wasm/groq.js'
 
 /**
  * GROQ's Rust parser, `groq-parser`, built to `wasm/` from `rust/` by `scripts/build-wasm.sh`.
@@ -64,6 +64,42 @@ export function parseDefinitions(source: string): {
  */
 export function parseCalls(query: string): {calls: string[]; defines: string[]} | undefined {
   return (JSON.parse(calls(query)) as {calls: string[]; defines: string[]} | null) ?? undefined
+}
+
+/** A name in a query, and where it is. Offsets are UTF-16, like JavaScript string indices. */
+export interface QuerySpan {
+  end: number
+  name: string
+  start: number
+}
+
+/** A key of an object or projection in a query. */
+export interface QueryKey {
+  end: number
+  /** The key's name, after the names of the keys whose values it is nested in. */
+  path: string[]
+  /** Whether the key is a shorthand like `title`, named after the attribute it reads. */
+  shorthand: boolean
+  /** Where the key is: a shorthand's attribute, or an explicit key's string, quotes included. */
+  start: number
+}
+
+/** Where the names TypeScript can show for a query are written. */
+export interface QuerySpans {
+  /** The first call of each function, by `namespace::name`, or its name for a built-in. */
+  calls: QuerySpan[]
+  /**
+   * The keys of the result's objects, including those written in the bodies of functions the
+   * query defines itself, at every call. Keys inside a filter or a comparison are not results.
+   */
+  keys: QueryKey[]
+  /** The first `$` placeholder of each param, named without the `$`, which `start` skips. */
+  params: QuerySpan[]
+}
+
+/** Where `query` writes its keys, params and calls, or `undefined` if it does not parse. */
+export function parseSpans(query: string): QuerySpans | undefined {
+  return (JSON.parse(spans(query)) as QuerySpans | null) ?? undefined
 }
 
 /**

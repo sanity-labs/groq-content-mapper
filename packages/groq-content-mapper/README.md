@@ -155,6 +155,10 @@ Hovering an imported query shows TypeScript's escaped string literal type follow
 
 ![Hover on a .groq import showing the escaped type and the full query below it](./docs/hover-query.png)
 
+### Inside `.groq` files
+
+Hovering a projection key or `$` parameter in a `.groq` file shows its type. Go to definition and find references on `QueryResponse` and `QueryParams` properties lead to the keys and parameters that produce them, and go to definition on either type opens the file. Errors point at what fails, including a call to an undefined custom function.
+
 ## Oxlint
 
 For type-aware linting (`--type-aware`) and compiler diagnostics (`--type-check`) alongside `contentMappers`, use [`tsrs`](https://www.npmjs.com/package/tsrs) 7.1.0+ as Oxlint's type-aware backend and set `TSRS_LINT_RUN_EXTERNAL_CODE=1`:

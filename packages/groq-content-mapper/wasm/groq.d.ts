@@ -28,6 +28,12 @@ export function format(query: string, width: number): string | undefined;
  */
 export function minimize(query: string): string;
 
+/**
+ * Where a query's keys, params and calls are, for mapping the TypeScript a query is typed as
+ * back to it. A query that does not parse gives `null`.
+ */
+export function spans(query: string): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -36,6 +42,7 @@ export interface InitOutput {
     readonly definitions: (a: number, b: number) => [number, number];
     readonly format: (a: number, b: number, c: number) => [number, number];
     readonly minimize: (a: number, b: number) => [number, number];
+    readonly spans: (a: number, b: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

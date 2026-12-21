@@ -1,13 +1,13 @@
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {PassThrough} from 'node:stream'
 
+import {type SpanMapping} from 'ts-content-mapper'
 import {afterEach, describe, expect, test} from 'vitest'
 
-import {ContentMapper, DIAGNOSTIC_SOURCE} from '../contentMapper.js'
+import {DIAGNOSTIC_SOURCE} from '../contentMapper.js'
 import {GroqFileDiagnosticCode, groqQueryTypeText} from '../groqModule.js'
-import {decode, frame} from './jsonRpc.test.js'
+import {connect, type MapperConnection} from './mapperConnection.js'
 
 const SCHEMA = new URL('fixtures/schema.json', import.meta.url)
 const SHOP_SCHEMA = JSON.stringify([
@@ -28,6 +28,7 @@ interface Transformed {
   text: string
 
   diagnostics?: {code: number; length: number; messageText: string; start: number}[]
+  mappings?: SpanMapping[]
 }
 
 interface Opened {
@@ -37,135 +38,161 @@ interface Opened {
   optionDiagnostics?: {code: number; messageText: string; path: (number | string)[]}[]
 }
 
-let directory: string
+let directory: string | undefined
+const connections: MapperConnection[] = []
 
 async function project(files: Record<string, string> = {}): Promise<string> {
   directory = await mkdtemp(join(tmpdir(), 'groq-content-mapper-mapper-'))
   await Promise.all(
     Object.entries(files).map(async ([name, content]) => {
-      await mkdir(join(directory, name, '..'), {recursive: true})
-      await writeFile(join(directory, name), content)
+      await mkdir(join(directory!, name, '..'), {recursive: true})
+      await writeFile(join(directory!, name), content)
     }),
   )
   return directory
 }
 
 afterEach(async () => {
+  for (const connection of connections.splice(0)) connection.dispose()
   if (directory) await rm(directory, {force: true, recursive: true})
+  directory = undefined
 })
+
+/**
+ * A connection to the mapper, and `call`, which sends a request and resolves with its result,
+ * or rejects with its error's code and message.
+ */
+function connectMapper() {
+  const connection = connect()
+  connections.push(connection)
+  const call = async <T>(method: string, params: unknown): Promise<T> => {
+    const {error, result} = await connection.request(method, params)
+    if (error) throw Object.assign(new Error(error.message), {code: error.code})
+    return result as T
+  }
+  return {call, connection}
+}
+
+/** A connection initialized as TypeScript 7.1 initializes it, opening projects as `p`. */
+async function startMapper(positionEncodings = ['utf-8', 'utf-16']) {
+  const {call, connection} = connectMapper()
+  await call('initialize', {positionEncodings})
+  return {
+    call,
+    connection,
+    open: (params: {configFileName: string; options?: unknown; projectHandle?: string}) =>
+      call<Opened>('openProject', {compilerOptions: {}, projectHandle: 'p', ...params}),
+    transform: (params: {content: string; fileName: string; projectHandle?: string}) =>
+      call<Transformed>('transform', {projectHandle: 'p', ...params}),
+  }
+}
 
 const literal = (query: string) => `declare const query: ${groqQueryTypeText(query)} & {`
 
 describe('ContentMapper', () => {
   test('serves initialize, openProject, transform and closeProject over stdio framing', async () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
-    const input = new PassThrough()
-    const output = new PassThrough()
-    const written: Buffer[] = []
-    output.on('data', (chunk: Buffer) => written.push(chunk))
-    const served = new ContentMapper().serve({input, output})
+    const projectHandle = '@sanity-labs/groq-content-mapper@0:0'
+    const content = '*[_type == "post" && slug.current == $slug][0]{title}\n'
+    const {call} = connectMapper()
 
-    const messages = [
-      {
-        id: 'api1',
-        jsonrpc: '2.0',
-        method: 'initialize',
-        params: {positionEncodings: ['utf-8', 'utf-16'], protocolVersion: 1},
-      },
-      {
-        id: 'api2',
-        jsonrpc: '2.0',
-        method: 'openProject',
-        params: {
-          compilerOptions: {strict: true},
-          configFileName: join(dir, 'tsconfig.json'),
-          options: {schema: './schema.json'},
-          projectHandle: '@sanity-labs/groq-content-mapper@0:0',
-        },
-      },
-      {
-        id: 'api3',
-        jsonrpc: '2.0',
-        method: 'transform',
-        params: {
-          content: '*[_type == "post" && slug.current == $slug][0]{title}\n',
-          fileName: join(dir, 'src', 'postBySlug.groq'),
-          projectHandle: '@sanity-labs/groq-content-mapper@0:0',
-        },
-      },
-      {
-        id: 'api4',
-        jsonrpc: '2.0',
-        method: 'closeProject',
-        params: {projectHandle: '@sanity-labs/groq-content-mapper@0:0'},
-      },
-      {id: 'api5', jsonrpc: '2.0', method: 'nope', params: {}},
-    ]
-    for (const message of messages) input.write(frame(message))
-    input.end()
-    await served
-
-    const responses = decode(Buffer.concat(written))
-    expect(responses.map((response) => response.id)).toEqual([
-      'api1',
-      'api2',
-      'api3',
-      'api4',
-      'api5',
-    ])
-    expect(responses[0]?.result).toEqual({
+    await expect(call('initialize', {positionEncodings: ['utf-8', 'utf-16']})).resolves.toEqual({
       diagnosticSource: DIAGNOSTIC_SOURCE,
       positionEncoding: 'utf-16',
-      protocolVersion: 1,
     })
-    const opened = responses[1]?.result as Opened
+    const opened = await call<Opened>('openProject', {
+      compilerOptions: {strict: true},
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {schema: './schema.json'},
+      projectHandle,
+    })
     expect(opened.configIdentity).toMatch(/^[a-f0-9]{64}$/)
     expect(opened.optionDiagnostics).toBeUndefined()
     expect(opened.watchedFiles).toEqual([join(dir, 'schema.json')])
-    const transformed = responses[2]?.result as Transformed
+    const transformed = await call<Transformed>('transform', {
+      content,
+      fileName: join(dir, 'src', 'postBySlug.groq'),
+      projectHandle,
+    })
     expect(transformed.extension).toBe('.ts')
     expect(transformed.diagnostics).toBeUndefined()
     expect(transformed.text).toContain('// Source: src/postBySlug.groq')
     expect(transformed.text).toContain('slug: string;')
     expect(transformed.text).toContain('export default query;')
-    expect(responses[3]?.result).toEqual({})
-    expect(responses[4]?.error).toEqual(expect.objectContaining({code: -32_601}))
+    // `title` and `slug` are mapped to the query, character for character.
+    const mapped = transformed.mappings?.map(([start, length, from, fromLength]) => [
+      transformed.text.slice(start, start + length),
+      content.slice(from, from + fromLength),
+    ])
+    expect(mapped).toEqual(
+      expect.arrayContaining([
+        ['title', 'title'],
+        ['slug', 'slug'],
+      ]),
+    )
+    await expect(call('closeProject', {projectHandle})).resolves.toBeNull()
+    await expect(call('nope', {})).rejects.toMatchObject({code: -32_601})
   })
 
-  test('refuses a host that cannot take utf-16 positions, or speaks another protocol', async () => {
-    const mapper = new ContentMapper()
-    await expect(mapper.handle('initialize', {positionEncodings: ['utf-8']})).rejects.toMatchObject(
-      {code: -32_602},
-    )
+  test('reports positions in utf-16 when the host offers it, and in utf-8 otherwise', async () => {
+    const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
+    // The syntax error is after the emoji: two UTF-16 code units, four UTF-8 bytes.
+    const content = '*[_type == "\u{1F984}"]{title'
+    const failure = async (positionEncodings: string[]) => {
+      const {open, transform} = await startMapper(positionEncodings)
+      await open({configFileName: join(dir, 'tsconfig.json'), options: {schema: './schema.json'}})
+      const {diagnostics} = await transform({content, fileName: join(dir, 'bad.groq')})
+      return diagnostics?.[0]?.start
+    }
+    const utf16 = (await failure(['utf-16']))!
+    expect(utf16).toBeGreaterThan(content.indexOf('\u{1F984}'))
+    expect(await failure(['utf-8'])).toBe(Buffer.byteLength(content.slice(0, utf16)))
+
     await expect(
-      mapper.handle('initialize', {positionEncodings: ['utf-16'], protocolVersion: 2}),
-    ).rejects.toMatchObject({code: -32_602, message: expect.stringContaining('version 1')})
-    // TypeScript 7.1 sends no version and ignores the one answered.
-    await expect(mapper.handle('initialize', {positionEncodings: ['utf-16']})).resolves.toEqual({
-      diagnosticSource: DIAGNOSTIC_SOURCE,
-      positionEncoding: 'utf-16',
-      protocolVersion: 1,
+      connectMapper().call('initialize', {positionEncodings: ['utf-32']}),
+    ).rejects.toMatchObject({
+      code: -32_602,
     })
+  })
+
+  test('stops a request TypeScript cancels', async () => {
+    const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
+    const {connection, open} = await startMapper()
+    await open({configFileName: join(dir, 'tsconfig.json'), options: {schema: './schema.json'}})
+    const params = {content: '*[_type == "post"]{title}', fileName: join(dir, 'posts.groq')}
+    const cancelled = await connection.request(
+      'transform',
+      {...params, projectHandle: 'p'},
+      {cancel: true},
+    )
+    expect(cancelled.error?.message).toMatch(/aborted/)
+    const reopened = await connection.request(
+      'openProject',
+      {compilerOptions: {}, configFileName: join(dir, 'tsconfig.json'), projectHandle: 'q'},
+      {cancel: true},
+    )
+    expect(reopened.error?.message).toMatch(/aborted/)
+    // The connection keeps serving.
+    expect((await connection.request('transform', {...params, projectHandle: 'p'})).result).toEqual(
+      expect.objectContaining({extension: '.ts'}),
+    )
   })
 
   test('reports an entry without options against the entry, and types nothing until it has them', async () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
-    const mapper = new ContentMapper()
-    const opened = (await mapper.handle('openProject', {
-      compilerOptions: {},
+    const mapper = await startMapper()
+    const opened = await mapper.open({
       configFileName: join(dir, 'tsconfig.json'),
-      projectHandle: 'p',
-    })) as Opened
+    })
     expect(opened.optionDiagnostics).toEqual([
       {code: 1, messageText: expect.stringContaining('Set "schema"'), path: []},
     ])
     expect(opened.watchedFiles).toEqual([])
 
-    const transformed = (await mapper.handle('transform', {
+    const transformed = await mapper.transform({
       content: '*[_type == "post"]{title}',
       fileName: join(dir, 'posts.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(transformed.diagnostics).toEqual([
       expect.objectContaining({
         code: GroqFileDiagnosticCode.SchemaUnavailable,
@@ -178,14 +205,12 @@ describe('ContentMapper', () => {
 
   test('changes the config identity when a schema changes', async () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
-    const mapper = new ContentMapper()
+    const mapper = await startMapper()
     const open = async () =>
-      (await mapper.handle('openProject', {
-        compilerOptions: {},
+      await mapper.open({
         configFileName: join(dir, 'tsconfig.json'),
         options: {schema: './schema.json'},
-        projectHandle: 'p',
-      })) as Opened
+      })
     const before = (await open()).configIdentity
     expect((await open()).configIdentity).toBe(before)
     await writeFile(join(dir, 'schema.json'), '[]')
@@ -194,18 +219,16 @@ describe('ContentMapper', () => {
 
   test('returns a module and a diagnostic for a file it cannot type', async () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
-    const mapper = new ContentMapper()
-    await mapper.handle('openProject', {
+    const mapper = await startMapper()
+    await mapper.open({
       configFileName: join(dir, 'tsconfig.json'),
       options: {schema: './schema.json'},
-      projectHandle: 'p',
     })
 
-    const transformed = (await mapper.handle('transform', {
+    const transformed = await mapper.transform({
       content: '*[',
       fileName: join(dir, 'bad.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(transformed.diagnostics).toEqual([
       expect.objectContaining({code: GroqFileDiagnosticCode.SyntaxError, start: 1}),
     ])
@@ -214,21 +237,19 @@ describe('ContentMapper', () => {
 
   test('reports a missing schema file on every file, and keeps the imports resolving', async () => {
     const dir = await project()
-    const mapper = new ContentMapper()
-    const opened = (await mapper.handle('openProject', {
+    const mapper = await startMapper()
+    const opened = await mapper.open({
       configFileName: join(dir, 'tsconfig.json'),
       options: {schema: './schema.json'},
-      projectHandle: 'p',
-    })) as Opened
+    })
     expect(opened.optionDiagnostics).toBeUndefined()
     // Watched while missing, so that `sanity schema extract` reopens the project.
     expect(opened.watchedFiles).toEqual([join(dir, 'schema.json')])
 
-    const transformed = (await mapper.handle('transform', {
+    const transformed = await mapper.transform({
       content: '*[_type == "post"]{title}',
       fileName: join(dir, 'posts.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(transformed.diagnostics).toEqual([
       {
         code: GroqFileDiagnosticCode.SchemaUnavailable,
@@ -245,23 +266,21 @@ describe('ContentMapper', () => {
 
   test('reports malformed options at their path and still opens the project', async () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
-    const mapper = new ContentMapper()
-    const opened = (await mapper.handle('openProject', {
+    const mapper = await startMapper()
+    const opened = await mapper.open({
       configFileName: join(dir, 'tsconfig.json'),
       options: {schema: './schema.json', schemas: [{include: 'src/shop'}], typo: true},
-      projectHandle: 'p',
-    })) as Opened
+    })
     expect(opened.optionDiagnostics).toEqual([
       {code: 1, messageText: expect.stringContaining('typo'), path: ['typo']},
       {code: 1, messageText: expect.stringContaining('schema'), path: ['schemas', 0, 'schema']},
     ])
     expect(opened.watchedFiles).toEqual([join(dir, 'schema.json')])
 
-    const transformed = (await mapper.handle('transform', {
+    const transformed = await mapper.transform({
       content: '*[_type == "post"]{title}',
       fileName: join(dir, 'src', 'shop', 'posts.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(transformed.diagnostics).toBeUndefined()
     expect(transformed.text).toContain('title: string | null;')
   })
@@ -271,8 +290,8 @@ describe('ContentMapper', () => {
       'blog/schema.json': await readFile(SCHEMA, 'utf8'),
       'shop/schema.json': SHOP_SCHEMA,
     })
-    const mapper = new ContentMapper()
-    const opened = (await mapper.handle('openProject', {
+    const mapper = await startMapper()
+    const opened = await mapper.open({
       configFileName: join(dir, 'tsconfig.json'),
       options: {
         schemas: [
@@ -281,7 +300,7 @@ describe('ContentMapper', () => {
         ],
       },
       projectHandle: 'multi',
-    })) as Opened
+    })
     expect(opened.optionDiagnostics).toBeUndefined()
     expect(opened.watchedFiles).toEqual([
       join(dir, 'blog', 'schema.json'),
@@ -289,11 +308,11 @@ describe('ContentMapper', () => {
     ])
 
     const typed = async (file: string, content: string) =>
-      (await mapper.handle('transform', {
+      await mapper.transform({
         content,
         fileName: join(dir, file),
         projectHandle: 'multi',
-      })) as Transformed
+      })
 
     const posts = await typed('blog/queries/posts.groq', '*[_type == "post"]{title, role}')
     expect(posts.diagnostics).toBeUndefined()
@@ -323,33 +342,33 @@ describe('ContentMapper', () => {
 
   test('needs absolute paths for a project without a tsconfig', async () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
-    const mapper = new ContentMapper()
+    const mapper = await startMapper()
 
-    const relative = (await mapper.handle('openProject', {
+    const relative = await mapper.open({
       configFileName: '',
       options: {schema: 'schema.json'},
       projectHandle: 'relative',
-    })) as Opened
+    })
     expect(relative.watchedFiles).toEqual([])
-    const untyped = (await mapper.handle('transform', {
+    const untyped = await mapper.transform({
       content: '*[_type == "post"]{title}',
       fileName: join(dir, 'posts.groq'),
       projectHandle: 'relative',
-    })) as Transformed
+    })
     expect(untyped.diagnostics?.[0]?.messageText).toContain('must be an absolute path')
     expect(untyped.text).toContain('// Source: posts.groq')
 
-    const absolute = (await mapper.handle('openProject', {
+    const absolute = await mapper.open({
       configFileName: '',
       options: {schema: join(dir, 'schema.json')},
       projectHandle: 'absolute',
-    })) as Opened
+    })
     expect(absolute.watchedFiles).toEqual([join(dir, 'schema.json')])
-    const typed = (await mapper.handle('transform', {
+    const typed = await mapper.transform({
       content: '*[_type == "post"]{title}',
       fileName: join(dir, 'posts.groq'),
       projectHandle: 'absolute',
-    })) as Transformed
+    })
     expect(typed.diagnostics).toBeUndefined()
     expect(typed.text).toContain('title: string | null;')
   })
@@ -362,13 +381,13 @@ describe('ContentMapper', () => {
       'groq/post.groq': postFn,
       'schema.json': await readFile(SCHEMA, 'utf8'),
     })
-    const mapper = new ContentMapper()
+    const mapper = await startMapper()
     const open = async (projectHandle = 'p') =>
-      (await mapper.handle('openProject', {
+      await mapper.open({
         configFileName: join(dir, 'tsconfig.json'),
         options: {functions: 'groq/*.groq', schema: './schema.json'},
         projectHandle,
-      })) as Opened
+      })
     const opened = await open()
     expect(opened.optionDiagnostics).toBeUndefined()
     expect(opened.watchedFiles).toEqual([
@@ -378,11 +397,10 @@ describe('ContentMapper', () => {
     ])
 
     const content = '*[_type == "post"]{"card": post::card(@)}\n'
-    const transformed = (await mapper.handle('transform', {
+    const transformed = await mapper.transform({
       content,
       fileName: join(dir, 'cards.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(transformed.diagnostics).toBeUndefined()
     const query = `fn author::name($author) =\n  $author->{ name };\n${postFn.trimEnd()}\n${content}`
     expect(transformed.text).toContain(literal(query))
@@ -390,11 +408,10 @@ describe('ContentMapper', () => {
       /card: \{\s*title: string \| null;\s*author: \{\s*name: string \| null;\s*\} \| null;\s*\};/,
     )
 
-    const plain = (await mapper.handle('transform', {
+    const plain = await mapper.transform({
       content: '*[_type == "post"]{title}\n',
       fileName: join(dir, 'titles.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(plain.text).toContain(literal('*[_type == "post"]{title}\n'))
     expect(transformed.text).toContain(' *   $author->{ name };')
 
@@ -410,17 +427,15 @@ describe('ContentMapper', () => {
     const dir = await project({'schema.json': await readFile(SCHEMA, 'utf8')})
     const content = '// Posts\n*[_type == "post"] {\n  title\n}\n'
     const typed = async (options: Record<string, unknown>) => {
-      const mapper = new ContentMapper()
-      await mapper.handle('openProject', {
+      const mapper = await startMapper()
+      await mapper.open({
         configFileName: join(dir, 'tsconfig.json'),
         options: {...options, schema: './schema.json'},
-        projectHandle: 'p',
       })
-      const transformed = (await mapper.handle('transform', {
+      const transformed = await mapper.transform({
         content,
         fileName: join(dir, 'posts.groq'),
-        projectHandle: 'p',
-      })) as Transformed
+      })
       expect(transformed.diagnostics).toBeUndefined()
       expect(transformed.text).toContain('title: string | null;')
       return transformed.text
@@ -444,12 +459,11 @@ describe('ContentMapper', () => {
       'b.groq': 'fn post::card($post) = $post{slug};\n',
       'schema.json': await readFile(SCHEMA, 'utf8'),
     })
-    const mapper = new ContentMapper()
-    const opened = (await mapper.handle('openProject', {
+    const mapper = await startMapper()
+    const opened = await mapper.open({
       configFileName: join(dir, 'tsconfig.json'),
       options: {functions: ['missing.groq', 'a.groq', 'b.groq'], schema: './schema.json'},
-      projectHandle: 'p',
-    })) as Opened
+    })
     expect(opened.optionDiagnostics).toEqual([
       {
         code: 1,
@@ -464,42 +478,48 @@ describe('ContentMapper', () => {
     ])
     expect(opened.watchedFiles).toContain(join(dir, 'missing.groq'))
 
-    const transformed = (await mapper.handle('transform', {
+    const transformed = await mapper.transform({
       content: '*[_type == "post"]{"card": post::card(@)}',
       fileName: join(dir, 'cards.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
     expect(transformed.diagnostics).toBeUndefined()
     expect(transformed.text).toMatch(/card: \{\s*title: string \| null;\s*\};/)
 
     // TypeScript hides option diagnostics while a file has errors, so a failing query repeats them.
-    const failing = (await mapper.handle('transform', {
+    const failing = await mapper.transform({
       content: '*[_type == "post"]{"card": post::missing(@)}',
       fileName: join(dir, 'unknownCall.groq'),
-      projectHandle: 'p',
-    })) as Transformed
+    })
+    // Both are reported at the call that fails.
+    const at = {length: 'post::missing'.length, start: '*[_type == "post"]{"card": '.length}
     expect(failing.diagnostics).toEqual([
-      expect.objectContaining({code: GroqFileDiagnosticCode.SyntaxError}),
+      // The duplicate definition leaves no `post::` function usable.
+      {code: GroqFileDiagnosticCode.SyntaxError, messageText: 'Undefined namespace: post', ...at},
       {
         code: GroqFileDiagnosticCode.FunctionsUnavailable,
-        length: 1,
         messageText: `The custom GROQ functions cannot all be used:\n- No functions file at ${join(dir, 'missing.groq')}.\n- ${opened.optionDiagnostics?.[1]?.messageText}`,
-        start: 0,
+        ...at,
       },
     ])
   })
 
-  test('rejects malformed params and unknown projects', async () => {
-    const mapper = new ContentMapper()
-    await expect(mapper.handle('openProject', {})).rejects.toMatchObject({code: -32_602})
+  test('fails requests before initialize, and for a project it never opened', async () => {
     await expect(
-      mapper.handle('transform', {content: '*', projectHandle: 'p'}),
+      connectMapper().call('openProject', {
+        compilerOptions: {},
+        configFileName: '',
+        projectHandle: 'p',
+      }),
+    ).rejects.toMatchObject({code: -32_600})
+
+    const mapper = await startMapper()
+    await expect(
+      mapper.transform({content: '*', fileName: 'x.groq', projectHandle: 'never-opened'}),
+    ).rejects.toMatchObject({code: -32_602, message: 'Unknown project handle "never-opened"'})
+    await expect(
+      mapper.call('closeProject', {projectHandle: 'never-opened'}),
     ).rejects.toMatchObject({
       code: -32_602,
     })
-    await expect(
-      mapper.handle('transform', {content: '*', fileName: 'x.groq', projectHandle: 'never-opened'}),
-    ).rejects.toMatchObject({code: -32_602, message: 'Unknown project "never-opened".'})
-    await expect(mapper.handle('closeProject', {})).rejects.toMatchObject({code: -32_602})
   })
 })

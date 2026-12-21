@@ -298,14 +298,17 @@ export interface ResolvedGroqFiles {
  * `.groq` file that needed it, so the imports keep resolving while the schema is fixed.
  *
  * Without a `root`, as for a TypeScript project that has no tsconfig, only absolute paths can
- * be resolved; a relative one is an error on the schema it was meant to locate.
+ * be resolved; a relative one is an error on the schema it was meant to locate. An aborted
+ * `signal` rejects with its reason instead.
  */
 export async function resolveGroqFiles({
   options,
   root,
+  signal,
 }: {
   options: GroqFilesOptions
   root?: string
+  signal?: AbortSignal
 }): Promise<ResolvedGroqFiles> {
   const locate = (path: string): string | undefined =>
     root === undefined ? (isAbsolute(path) ? path : undefined) : resolve(root, path)
@@ -316,7 +319,7 @@ export async function resolveGroqFiles({
         error: `Without a tsconfig.json to resolve it against, "${path}" must be an absolute path.`,
       }
     }
-    return loadSchema(located)
+    return loadSchema(located, signal)
   }
 
   const fallback = options.schema === undefined ? undefined : await load(options.schema)
@@ -373,11 +376,12 @@ export function schemaFor(resolved: ResolvedGroqFiles, file: string): GroqFileSc
   }
 }
 
-async function loadSchema(schemaPath: string): Promise<GroqFileSchema> {
+async function loadSchema(schemaPath: string, signal?: AbortSignal): Promise<GroqFileSchema> {
   let bytes: Buffer
   try {
-    bytes = await readFile(schemaPath)
+    bytes = await readFile(schemaPath, {signal})
   } catch (error) {
+    signal?.throwIfAborted()
     const missing =
       typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
     const reason = missing
