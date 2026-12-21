@@ -4,7 +4,7 @@ import {isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {parse} from 'groq-js'
 import picomatch from 'picomatch'
 
-import {parseCalls, parseDefinitions} from './groqParser.js'
+import {NOT_A_DEFINITION, parseCalls, parseDefinitions} from './groqParser.js'
 import {getMessage} from './helpers.js'
 import {normalizePath} from './include.js'
 import type {GroqFilesOptionIssue} from './schemas.js'
@@ -149,11 +149,10 @@ export function isGroqFunctionsFile(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const target = normalizePath(fileName, platform)
-  if ([...loaded.files.keys()].some((file) => normalizePath(file, platform) === target)) {
-    // Only a query parses on its own: a functions file, even one with broken definitions, does not.
-    return parseCalls(content) === undefined
-  }
   const parsed = parseDefinitions(content)
+  if ([...loaded.files.keys()].some((file) => normalizePath(file, platform) === target)) {
+    return !parsed.problems.some(({message}) => message.startsWith(NOT_A_DEFINITION))
+  }
   if (parsed.definitions.length === 0 || parsed.problems.length > 0) return false
   try {
     parse(withGroqFunctions(`${content}\nnull`, loaded.functions))

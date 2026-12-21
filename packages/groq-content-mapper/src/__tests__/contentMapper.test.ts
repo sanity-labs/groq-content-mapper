@@ -606,6 +606,28 @@ describe('ContentMapper', () => {
     expect(transformed.supplemental).toHaveLength(1)
   })
 
+  test('keeps a syntax error in a query that a functions glob matches', async () => {
+    const brokenQuery = '*[_type == ]{title}\n'
+    const dir = await project({
+      'lib/broken.groq': brokenQuery,
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {functions: 'lib/*.groq', schema: './schema.json'},
+    })
+
+    const transformed = await mapper.transform({
+      content: brokenQuery,
+      fileName: join(dir, 'lib', 'broken.groq'),
+    })
+    expect(transformed.diagnostics).toEqual(
+      expect.arrayContaining([expect.objectContaining({code: GroqFileDiagnosticCode.SyntaxError})]),
+    )
+    expect(transformed.text).not.toContain('export type {};')
+  })
+
   test('emits an empty module with no diagnostics for a configured functions file with a broken definition', async () => {
     const brokenContent = 'fn post::card($post) = $post{slug}\n'
     const dir = await project({

@@ -40,6 +40,12 @@ interface RawDefinition {
   start: number
 }
 
+/**
+ * The start of the problem the parser reports for text outside any definition, which only a query
+ * has: a functions file holds nothing else, so a broken definition never gets this problem.
+ */
+export const NOT_A_DEFINITION = 'expected "fn namespace::name($param) = …;"'
+
 /** The definitions in a functions file, and the problems with those that do not parse. */
 export function parseDefinitions(source: string): {
   definitions: ParsedDefinition[]
