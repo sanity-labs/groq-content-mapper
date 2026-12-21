@@ -149,9 +149,11 @@ export function isGroqFunctionsFile(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const target = normalizePath(fileName, platform)
+  if ([...loaded.files.keys()].some((file) => normalizePath(file, platform) === target)) {
+    // Only a query parses on its own: a functions file, even one with broken definitions, does not.
+    return parseCalls(content) === undefined
+  }
   const parsed = parseDefinitions(content)
-  const named = [...loaded.files.keys()].some((file) => normalizePath(file, platform) === target)
-  if (named) return parsed.definitions.length > 0 || parsed.problems.length === 0
   if (parsed.definitions.length === 0 || parsed.problems.length > 0) return false
   try {
     parse(withGroqFunctions(`${content}\nnull`, loaded.functions))

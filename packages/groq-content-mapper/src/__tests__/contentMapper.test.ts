@@ -606,6 +606,35 @@ describe('ContentMapper', () => {
     expect(transformed.supplemental).toHaveLength(1)
   })
 
+  test('emits an empty module with no diagnostics for a configured functions file with a broken definition', async () => {
+    const brokenContent = 'fn post::card($post) = $post{slug}\n'
+    const dir = await project({
+      'lib/broken.groq': brokenContent,
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    const opened = await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {functions: 'lib/broken.groq', schema: './schema.json'},
+    })
+    expect(opened.optionDiagnostics).toEqual([
+      {
+        code: 1,
+        messageText: expect.stringContaining('has no ";" to end it'),
+        path: ['functions'],
+      },
+    ])
+
+    const transformed = await mapper.transform({
+      content: brokenContent,
+      fileName: join(dir, 'lib', 'broken.groq'),
+    })
+    expect(transformed).toEqual({
+      extension: '.ts',
+      text: '// Source: lib/broken.groq\nexport type {};\n\n',
+    })
+  })
+
   test('skips SanityQueries supplemental output when overloadClientMethods is false, and updates configIdentity', async () => {
     const dir = await project({
       'blog/schema.json': await readFile(SCHEMA, 'utf8'),
