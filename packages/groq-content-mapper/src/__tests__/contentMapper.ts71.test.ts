@@ -55,6 +55,18 @@ export declare const post: QueryResponse
 export const title = post?.title
 `
 
+/**
+ * `locations` with each file URI spelled one way. On Windows the language server writes
+ * `file:///c%3A/…` where Node writes `file:///C:/…`, and keeps a `~` that Node escapes.
+ */
+function comparable(locations: LspLocation[] | null): LspLocation[] | undefined {
+  return locations?.map(({range, uri}) => ({range, uri: comparableUri(uri)}))
+}
+
+function comparableUri(uri: string): string {
+  return decodeURIComponent(uri).toLowerCase()
+}
+
 /** Where `needle` first starts in `text`, plus `offset`, as a language server position. */
 function positionOf(text: string, needle: string, offset = 0): LspPosition {
   const index = text.indexOf(needle) + offset
@@ -240,7 +252,7 @@ describe('TypeScript 7.1 content mapper', () => {
     expect(await runTsc71(dir)).toBe('')
 
     const file = 'queries/postBySlug.groq'
-    const uri = pathToFileURL(join(dir, file)).href
+    const uri = comparableUri(pathToFileURL(join(dir, file)).href)
     // `*[_type == "post" && slug.current == $slug][0]{title, "author": author->name}`
     const query = await readFile(join(dir, file), 'utf8')
     const rangeOf = (needle: string, offset: number, length: number) => {
@@ -266,12 +278,14 @@ describe('TypeScript 7.1 content mapper', () => {
       )
       expect(await hover(positionOf(query, '$slug', 2))).toContain('(property) slug: string')
 
-      const definition = (position: LspPosition) =>
-        server.ask<LspLocation[]>(
-          'textDocument/definition',
-          'check.ts',
-          {position},
-          (result) => (result?.length ?? 0) > 0,
+      const definition = async (position: LspPosition) =>
+        comparable(
+          await server.ask<LspLocation[]>(
+            'textDocument/definition',
+            'check.ts',
+            {position},
+            (result) => (result?.length ?? 0) > 0,
+          ),
         )
       expect(await definition(positionOf(NAVIGATION_CHECK, 'post?.title', 7))).toEqual([
         {range: rangeOf('{title', 1, 5), uri},
@@ -291,12 +305,12 @@ describe('TypeScript 7.1 content mapper', () => {
         {context: {includeDeclaration: true}, position: positionOf(query, '{title', 1)},
         (result) => (result?.length ?? 0) > 1,
       )
-      expect(references).toEqual(
+      expect(comparable(references)).toEqual(
         expect.arrayContaining([
           {range: rangeOf('{title', 1, 5), uri},
           {
             range: {end: {...used, character: used.character + 5}, start: used},
-            uri: pathToFileURL(join(dir, 'check.ts')).href,
+            uri: comparableUri(pathToFileURL(join(dir, 'check.ts')).href),
           },
         ]),
       )
