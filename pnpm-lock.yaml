@@ -211,6 +211,10 @@ snapshots:
 					"specifier": "^4.0.7",
 					"version": "4.0.7",
 				},
+				"ts-content-mapper": {
+					"specifier": "^0.1.1",
+					"version": "0.1.1",
+				},
 				"typescript": "7.1.2",
 			},
 		},
@@ -264,6 +268,7 @@ snapshots:
 					"version": "2.0.4",
 				},
 				"picomatch": "catalog:",
+				"ts-content-mapper": "catalog:",
 				"valibot": {
 					"specifier": "^1.6.0",
 					"version": "1.6.0",
@@ -5857,6 +5862,14 @@ snapshots:
 			},
 		},
 
+		"ts-content-mapper@0.1.1": {
+			"integrity": "sha512-Lkci00riJ6+7cPxwhC6ENLTVEcT8vXb0zFeatJQ1fQInkcS0HWDyN/zE/SKWRxNHW7mev3OURfMUbUA+F3+WCA==",
+			"engines": {"node": "^22.18.0 || >=24.11.0"},
+			"dependencies": {
+				"vscode-jsonrpc": "10.0.2",
+			},
+		},
+
 		"tsconfig-paths@4.2.0": {
 			"integrity": "sha512-NoZ4roiN7LnbKn9QqE1amc9DJfzvZXxF4xDavcOWt1BPkdx+m+0gJuPM+S0vCe7zTJMYUP0R8pO2XMr+Y8oLIg==",
 			"engines": {"node": ">=6"},
@@ -6200,6 +6213,11 @@ snapshots:
 				"tinyglobby": "0.2.17",
 				"why-is-node-running": "3.2.1",
 			},
+		},
+
+		"vscode-jsonrpc@10.0.2": {
+			"integrity": "sha512-U6K7wa1t8jTZf7eoHJLKSNdHE0oi9r/+/4TSXWPSLQ2FSQVMYLR5TvzQHrYjwW/lLjq0eTm+pi8vWz4jSV7o4w==",
+			"engines": {"node": ">=14.17.0"},
 		},
 
 		"walk-up-path@4.0.0": {
