@@ -579,6 +579,33 @@ describe('ContentMapper', () => {
     expect(withQuery.supplemental).toHaveLength(1)
   })
 
+  test('keeps typing a query that a functions glob matches, while reporting the option', async () => {
+    const dir = await project({
+      'lib/posts.groq': '*[_type == "post"]{title}\n',
+      'lib/helpers.groq': 'fn post::card($post) = $post{slug};\n',
+      'schema.json': await readFile(SCHEMA, 'utf8'),
+    })
+    const mapper = await startMapper()
+    const opened = await mapper.open({
+      configFileName: join(dir, 'tsconfig.json'),
+      options: {functions: 'lib/*.groq', schema: './schema.json'},
+    })
+    expect(opened.optionDiagnostics).toEqual([
+      {
+        code: 1,
+        messageText: expect.stringContaining(join(dir, 'lib', 'posts.groq')),
+        path: ['functions'],
+      },
+    ])
+
+    const transformed = await mapper.transform({
+      content: '*[_type == "post"]{title}\n',
+      fileName: join(dir, 'lib', 'posts.groq'),
+    })
+    expect(transformed.text).toContain('title: string | null;')
+    expect(transformed.supplemental).toHaveLength(1)
+  })
+
   test('skips SanityQueries supplemental output when overloadClientMethods is false, and updates configIdentity', async () => {
     const dir = await project({
       'blog/schema.json': await readFile(SCHEMA, 'utf8'),

@@ -138,9 +138,9 @@ export function withGroqFunctions(query: string, functions: Map<string, GroqFunc
 
 /**
  * Whether a `.groq` file holds custom function definitions rather than a query: either the
- * `functions` option named it (and `loadGroqFunctions` already reported any problems in it), or
- * its content consists solely of valid `fn` definitions. Such files export no query and register
- * nothing on `SanityQueries`.
+ * `functions` option named it and it holds no query (`loadGroqFunctions` already reports the
+ * problems in it), or its content consists solely of valid `fn` definitions. Such files export no
+ * query and register nothing on `SanityQueries`.
  */
 export function isGroqFunctionsFile(
   fileName: string,
@@ -149,10 +149,9 @@ export function isGroqFunctionsFile(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const target = normalizePath(fileName, platform)
-  for (const file of loaded.files.keys()) {
-    if (normalizePath(file, platform) === target) return true
-  }
   const parsed = parseDefinitions(content)
+  const named = [...loaded.files.keys()].some((file) => normalizePath(file, platform) === target)
+  if (named) return parsed.definitions.length > 0 || parsed.problems.length === 0
   if (parsed.definitions.length === 0 || parsed.problems.length > 0) return false
   try {
     parse(withGroqFunctions(`${content}\nnull`, loaded.functions))
