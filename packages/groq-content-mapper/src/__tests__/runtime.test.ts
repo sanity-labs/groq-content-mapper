@@ -259,12 +259,12 @@ describe('bundlers', () => {
           {
             context: root,
             entry: join(root, entry),
-            experiments: {outputModule: true},
             mode: 'production',
             module: {rules},
             output: {
               filename: `${entry}.out.mjs`,
               library: {type: 'module'},
+              module: true,
               path: join(root, 'dist'),
             },
           },

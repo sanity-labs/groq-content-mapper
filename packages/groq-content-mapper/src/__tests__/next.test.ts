@@ -93,10 +93,14 @@ describe('withGroqFiles', () => {
         {
           context: dir,
           entry: join(dir, 'main.mjs'),
-          experiments: {outputModule: true},
           mode: 'production',
           module,
-          output: {filename: 'out.mjs', library: {type: 'module'}, path: join(dir, 'dist')},
+          output: {
+            filename: 'out.mjs',
+            library: {type: 'module'},
+            module: true,
+            path: join(dir, 'dist'),
+          },
         },
         (error, result) => (error ? reject(error) : resolve(result)),
       )
