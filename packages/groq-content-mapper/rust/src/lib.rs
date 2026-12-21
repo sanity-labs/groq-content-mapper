@@ -1,7 +1,7 @@
 //! What `@sanity-labs/groq-content-mapper` asks of GROQ's Rust parser, over wasm-bindgen. Each entry returns JSON; offsets in it are UTF-16 code units into the input,
 //! which is what JavaScript strings index by.
 
-use groq_parser::ast::{Expr, FunctionDefinition, Token};
+use groq_parser::ast::{Expr, FunctionCall, FunctionDefinition, Literal, Position, Token};
 use groq_parser::parser::{ParseError, Parser, ParserConfig};
 use groq_parser::tokenizer::Tokenizer;
 use serde::Serialize;
@@ -107,6 +107,244 @@ pub fn calls(query: &str) -> String {
         calls,
     };
     serde_json::to_string(&out).expect("the result serializes")
+}
+
+#[derive(Serialize)]
+struct Spans {
+    /// The keys of the query's objects and projections, outside its filters and subscripts.
+    keys: Vec<Key>,
+    /// The first reference to each param the query takes, without its `$`.
+    params: Vec<Named>,
+    /// The first call of each function, as `namespace::name`, or `name` for a built-in without one.
+    calls: Vec<Named>,
+}
+
+/// An object key, with the keys of the objects it is in. A call of a function the query defines
+/// itself goes through the definition, so a key in its body has the key of each call around it.
+#[derive(Serialize)]
+struct Key {
+    path: Vec<String>,
+    start: usize,
+    end: usize,
+    /// An attribute that names its own key, as `title` does in `{title}`.
+    shorthand: bool,
+}
+
+#[derive(Serialize)]
+struct Named {
+    name: String,
+    start: usize,
+    end: usize,
+}
+
+/// Where a query's keys, params and calls are, for mapping the TypeScript a query is typed as
+/// back to it. A query that does not parse gives `null`.
+#[wasm_bindgen]
+pub fn spans(query: &str) -> String {
+    let Ok(result) = parse(query) else {
+        return "null".to_string();
+    };
+    let mut walker = KeyWalker {
+        source: query,
+        functions: &result.functions,
+        expanding: Vec::new(),
+        keys: Vec::new(),
+    };
+    walker.expr(&result.expr, &mut Vec::new());
+
+    let mut params: Vec<Named> = Vec::new();
+    for param in result.referenced_params() {
+        if params.iter().all(|named| named.name != param.name) {
+            params.push(Named {
+                name: param.name.clone(),
+                start: utf16(query, param.pos.start + 1),
+                end: utf16(query, param.pos.end),
+            });
+        }
+    }
+
+    let mut calls: Vec<Named> = Vec::new();
+    for function in &result.functions {
+        collect_call_spans(&function.body, query, &mut calls);
+    }
+    collect_call_spans(&result.expr, query, &mut calls);
+    calls.sort_by_key(|call| call.start);
+
+    let out = Spans {
+        keys: walker.keys,
+        params,
+        calls,
+    };
+    serde_json::to_string(&out).expect("the result serializes")
+}
+
+struct KeyWalker<'a> {
+    source: &'a str,
+    functions: &'a [FunctionDefinition],
+    /// The definitions being walked through, so a recursive one is walked once.
+    expanding: Vec<&'a str>,
+    keys: Vec<Key>,
+}
+
+impl<'a> KeyWalker<'a> {
+    fn expr(&mut self, expr: &'a Expr, path: &mut Vec<String>) {
+        match expr {
+            Expr::Object(node) => self.entries(&node.expressions, path),
+            Expr::Projection(node) => {
+                self.expr(&node.lhs, path);
+                self.entries(&node.object.expressions, path);
+            }
+            // What decides which documents or elements are kept has no keys in the result.
+            Expr::Filter(node) => self.expr(&node.lhs, path),
+            Expr::Element(node) => self.expr(&node.lhs, path),
+            Expr::Slice(node) => self.expr(&node.lhs, path),
+            Expr::Constraint(_) | Expr::Subscript(_) | Expr::Range(_) => {}
+            Expr::FunctionCall(node) => {
+                self.call(node, path);
+            }
+            Expr::FunctionPipe(node) => {
+                self.expr(&node.lhs, path);
+                self.call(&node.func, path);
+            }
+            Expr::Binary(node) => match node.operator {
+                Token::Rocket => self.expr(&node.rhs, path),
+                // A comparison or a logical operator gives a boolean, which has no keys.
+                Token::Equals
+                | Token::NEQ
+                | Token::GT
+                | Token::GTE
+                | Token::LT
+                | Token::LTE
+                | Token::InOperator
+                | Token::MatchOperator
+                | Token::And
+                | Token::Or => {}
+                _ => {
+                    self.expr(&node.lhs, path);
+                    self.expr(&node.rhs, path);
+                }
+            },
+            Expr::Dot(node) => {
+                self.expr(&node.lhs, path);
+                self.expr(&node.rhs, path);
+            }
+            Expr::Pipe(node) => {
+                self.expr(&node.lhs, path);
+                self.expr(&node.rhs, path);
+            }
+            Expr::Array(node) => self.exprs(&node.expressions, path),
+            Expr::Tuple(node) => self.exprs(&node.members, path),
+            Expr::ArrayTraversal(node) => self.expr(&node.expr, path),
+            Expr::Group(node) => self.expr(&node.expression, path),
+            Expr::Prefix(node) => self.expr(&node.rhs, path),
+            Expr::Postfix(node) => self.expr(&node.lhs, path),
+            Expr::Everything(_)
+            | Expr::This(_)
+            | Expr::Parent(_)
+            | Expr::Attribute(_)
+            | Expr::Param(_)
+            | Expr::Literal(_)
+            | Expr::Ellipsis(_) => {}
+        }
+    }
+
+    fn exprs(&mut self, exprs: &'a [Expr], path: &mut Vec<String>) {
+        for expr in exprs {
+            self.expr(expr, path);
+        }
+    }
+
+    /// The entries of an object: `"key": value`, an attribute that names its own key, a
+    /// `condition => {…}` or a `...` splat, whose keys are the object's own.
+    fn entries(&mut self, entries: &'a [Expr], path: &mut Vec<String>) {
+        for entry in entries {
+            match entry {
+                Expr::Binary(node) if node.operator == Token::Colon => {
+                    let Expr::Literal(Literal::String(key)) = node.lhs.as_ref() else {
+                        self.expr(&node.rhs, path);
+                        continue;
+                    };
+                    self.key(key.value.clone(), key.pos, false, path);
+                    path.push(key.value.clone());
+                    self.expr(&node.rhs, path);
+                    path.pop();
+                }
+                Expr::Binary(node) if node.operator == Token::Rocket => self.expr(entry, path),
+                Expr::Prefix(_) | Expr::Ellipsis(_) => self.expr(entry, path),
+                _ => match leftmost_attribute(entry) {
+                    Some((name, pos)) => {
+                        self.key(name.to_string(), pos, true, path);
+                        path.push(name.to_string());
+                        self.expr(entry, path);
+                        path.pop();
+                    }
+                    None => self.expr(entry, path),
+                },
+            }
+        }
+    }
+
+    fn key(&mut self, name: String, pos: Position, shorthand: bool, path: &[String]) {
+        let mut path = path.to_vec();
+        path.push(name);
+        self.keys.push(Key {
+            path,
+            start: utf16(self.source, pos.start),
+            end: utf16(self.source, pos.end),
+            shorthand,
+        });
+    }
+
+    fn call(&mut self, call: &'a FunctionCall, path: &mut Vec<String>) {
+        self.exprs(&call.arguments, path);
+        let defined = self.functions.iter().find(|function| {
+            function.id.namespace == call.namespace && function.id.name == call.name
+        });
+        if let Some(function) = defined {
+            let name = function.id.name.as_str();
+            if !self.expanding.contains(&name) {
+                self.expanding.push(name);
+                self.expr(&function.body, path);
+                self.expanding.pop();
+            }
+        }
+    }
+}
+
+/// The attribute an object entry without a key takes its key from, as `author` in `author->{name}`.
+fn leftmost_attribute(expr: &Expr) -> Option<(&str, Position)> {
+    match expr {
+        Expr::Attribute(node) => Some((&node.name, node.pos)),
+        Expr::Dot(node) => leftmost_attribute(&node.lhs),
+        Expr::Pipe(node) => leftmost_attribute(&node.lhs),
+        Expr::Projection(node) => leftmost_attribute(&node.lhs),
+        Expr::FunctionPipe(node) => leftmost_attribute(&node.lhs),
+        Expr::Filter(node) => leftmost_attribute(&node.lhs),
+        Expr::Element(node) => leftmost_attribute(&node.lhs),
+        Expr::Slice(node) => leftmost_attribute(&node.lhs),
+        Expr::Postfix(node) => leftmost_attribute(&node.lhs),
+        Expr::ArrayTraversal(node) => leftmost_attribute(&node.expr),
+        Expr::Group(node) => leftmost_attribute(&node.expression),
+        _ => None,
+    }
+}
+
+/// Every call in `expr`, the first of each name only.
+fn collect_call_spans(expr: &Expr, source: &str, out: &mut Vec<Named>) {
+    visit_calls(expr, &mut |call| {
+        let name = if call.namespace.is_empty() {
+            call.name.clone()
+        } else {
+            id(&call.namespace, &call.name)
+        };
+        if out.iter().all(|named| named.name != name) {
+            out.push(Named {
+                name,
+                start: utf16(source, call.pos.start),
+                end: utf16(source, call.pos.end),
+            });
+        }
+    });
 }
 
 /// The query with its comments and whitespace removed, and with a trailing comma dropped where
@@ -335,7 +573,7 @@ fn id(namespace: &str, name: &str) -> String {
     format!("{namespace}::{name}")
 }
 
-fn parts(error: ParseError) -> (String, groq_parser::ast::Position) {
+fn parts(error: ParseError) -> (String, Position) {
     match error {
         ParseError::Syntax { message, pos } => (message, pos),
         ParseError::ExpressionDepthExceeded {
@@ -449,12 +687,16 @@ fn header(text: &str) -> Option<String> {
 
 /// Every function `expr` calls, as `namespace::name`, in source order and each once.
 fn collect_calls(expr: &Expr, out: &mut Vec<String>) {
-    let push = |namespace: &str, name: &str, out: &mut Vec<String>| {
-        let call = id(namespace, name);
+    visit_calls(expr, &mut |call| {
+        let call = id(&call.namespace, &call.name);
         if !out.contains(&call) {
             out.push(call);
         }
-    };
+    });
+}
+
+/// Every function call in `expr`, in source order.
+fn visit_calls<'e>(expr: &'e Expr, visit: &mut impl FnMut(&'e FunctionCall)) {
     match expr {
         Expr::Everything(_)
         | Expr::This(_)
@@ -463,62 +705,62 @@ fn collect_calls(expr: &Expr, out: &mut Vec<String>) {
         | Expr::Param(_)
         | Expr::Literal(_)
         | Expr::Ellipsis(_) => {}
-        Expr::Constraint(node) => collect_calls(&node.expression, out),
-        Expr::Object(node) => collect_calls_in(&node.expressions, out),
-        Expr::Array(node) => collect_calls_in(&node.expressions, out),
-        Expr::Subscript(node) => collect_calls(&node.value, out),
+        Expr::Constraint(node) => visit_calls(&node.expression, visit),
+        Expr::Object(node) => visit_calls_in(&node.expressions, visit),
+        Expr::Array(node) => visit_calls_in(&node.expressions, visit),
+        Expr::Subscript(node) => visit_calls(&node.value, visit),
         Expr::Range(node) => {
-            collect_calls(&node.start, out);
-            collect_calls(&node.end, out);
+            visit_calls(&node.start, visit);
+            visit_calls(&node.end, visit);
         }
         Expr::FunctionCall(node) => {
-            push(&node.namespace, &node.name, out);
-            collect_calls_in(&node.arguments, out);
+            visit(node);
+            visit_calls_in(&node.arguments, visit);
         }
         Expr::Binary(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls(&node.rhs, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls(&node.rhs, visit);
         }
         Expr::Dot(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls(&node.rhs, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls(&node.rhs, visit);
         }
-        Expr::ArrayTraversal(node) => collect_calls(&node.expr, out),
-        Expr::Group(node) => collect_calls(&node.expression, out),
-        Expr::Tuple(node) => collect_calls_in(&node.members, out),
+        Expr::ArrayTraversal(node) => visit_calls(&node.expr, visit),
+        Expr::Group(node) => visit_calls(&node.expression, visit),
+        Expr::Tuple(node) => visit_calls_in(&node.members, visit),
         Expr::Pipe(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls(&node.rhs, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls(&node.rhs, visit);
         }
-        Expr::Prefix(node) => collect_calls(&node.rhs, out),
-        Expr::Postfix(node) => collect_calls(&node.lhs, out),
+        Expr::Prefix(node) => visit_calls(&node.rhs, visit),
+        Expr::Postfix(node) => visit_calls(&node.lhs, visit),
         Expr::Projection(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls_in(&node.object.expressions, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls_in(&node.object.expressions, visit);
         }
         Expr::FunctionPipe(node) => {
-            collect_calls(&node.lhs, out);
-            push(&node.func.namespace, &node.func.name, out);
-            collect_calls_in(&node.func.arguments, out);
+            visit_calls(&node.lhs, visit);
+            visit(&node.func);
+            visit_calls_in(&node.func.arguments, visit);
         }
         Expr::Filter(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls(&node.constraint.expression, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls(&node.constraint.expression, visit);
         }
         Expr::Element(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls(&node.idx.value, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls(&node.idx.value, visit);
         }
         Expr::Slice(node) => {
-            collect_calls(&node.lhs, out);
-            collect_calls(&node.range.value, out);
+            visit_calls(&node.lhs, visit);
+            visit_calls(&node.range.value, visit);
         }
     }
 }
 
-fn collect_calls_in(exprs: &[Expr], out: &mut Vec<String>) {
+fn visit_calls_in<'e>(exprs: &'e [Expr], visit: &mut impl FnMut(&'e FunctionCall)) {
     for expr in exprs {
-        collect_calls(expr, out);
+        visit_calls(expr, visit);
     }
 }
 
@@ -641,6 +883,98 @@ mod tests {
         assert!(narrow.lines().all(|line| line.len() <= 40));
         assert_eq!(format("*[", 80), None);
         assert_eq!(format("  \n", 80), None);
+    }
+
+    #[test]
+    fn spans_of_keys_params_and_calls() {
+        let query = "fn post::card($p) = $p{title};\n// ü\n*[_type == \"post\" && slug.current == $slug && count(*[defined(x)]{x}) > 0]{\n  title,\n  \"author\": author->{name, \"img\": image{asset}},\n  _type == \"a\" => {extra},\n  \"card\": post::card(@),\n  ...meta{note},\n  \"same\": $slug == $lang\n}[0...$limit]";
+        let out: serde_json::Value = serde_json::from_str(&spans(query)).unwrap();
+        let utf16_index =
+            |needle: &str| query[..query.find(needle).unwrap()].encode_utf16().count();
+        let keys: Vec<(String, usize, bool)> = out["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| {
+                let path: Vec<&str> = key["path"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap())
+                    .collect();
+                (
+                    path.join("."),
+                    key["start"].as_u64().unwrap() as usize,
+                    key["shorthand"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("title".to_string(), utf16_index("title,\n"), true),
+                ("author".to_string(), utf16_index("\"author\""), false),
+                ("author.name".to_string(), utf16_index("name,"), true),
+                ("author.img".to_string(), utf16_index("\"img\""), false),
+                ("author.img.asset".to_string(), utf16_index("asset}"), true),
+                ("extra".to_string(), utf16_index("extra"), true),
+                ("card".to_string(), utf16_index("\"card\""), false),
+                // Through the definition the query holds.
+                ("card.title".to_string(), utf16_index("title}"), true),
+                ("note".to_string(), utf16_index("note"), true),
+                ("same".to_string(), utf16_index("\"same\""), false),
+            ]
+        );
+        let first = &out["keys"][1];
+        assert_eq!(
+            first["end"].as_u64().unwrap() as usize - first["start"].as_u64().unwrap() as usize,
+            8
+        );
+
+        let params: Vec<(&str, usize, usize)> = out["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["name"].as_str().unwrap(),
+                    p["start"].as_u64().unwrap() as usize,
+                    p["end"].as_u64().unwrap() as usize,
+                )
+            })
+            .collect();
+        let slug = utf16_index("$slug") + 1;
+        let lang = utf16_index("$lang") + 1;
+        let limit = utf16_index("$limit") + 1;
+        assert_eq!(
+            params,
+            vec![
+                ("slug", slug, slug + 4),
+                ("lang", lang, lang + 4),
+                ("limit", limit, limit + 5)
+            ]
+        );
+
+        let calls: Vec<(&str, usize)> = out["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["name"].as_str().unwrap(),
+                    c["start"].as_u64().unwrap() as usize,
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            vec![
+                ("count", utf16_index("count(")),
+                ("defined", utf16_index("defined(")),
+                ("post::card", utf16_index("post::card(@)")),
+            ]
+        );
+        assert_eq!(spans("*["), "null");
     }
 
     #[test]
