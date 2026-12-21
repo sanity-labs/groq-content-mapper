@@ -90,7 +90,51 @@ Install the TypeScript 7 extension (`TypeScriptTeam.native-preview`) and point i
 }
 ```
 
-Trust the workspace and allow the extension to use the workspace TypeScript version when prompted.
+Trust the workspace and allow the extension to use the workspace TypeScript version when prompted. The extension needs no `--runExternalCode` setting, because `js/ts.contentMappers.enabled` defaults to `true`.
+
+If you lint with the [Oxlint](#oxlint) VS Code extension (`oxc.oxc-vscode`), also point it at a wrapper script. The extension starts its type-aware linter (`tsrs-lint`) without `--runExternalCode`, so it reports `Invalid tsconfig: Content mappers require the '--runExternalCode' command line flag to be enabled`. The wrapper sets the environment variable that enables it:
+
+```sh
+#!/bin/sh
+# .vscode/tsrs-lint (make it executable: chmod +x .vscode/tsrs-lint)
+export TSRS_LINT_RUN_EXTERNAL_CODE=1
+exec "$(dirname "$0")/../node_modules/.bin/tsrs-lint" "$@"
+```
+
+```jsonc
+// .vscode/settings.json
+{
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.path": "./node_modules/typescript",
+  "oxc.path.tsgolint": "./.vscode/tsrs-lint",
+}
+```
+
+The wrapper is a POSIX shell script, so it works on macOS, Linux and WSL but not in a native Windows VS Code. There, leave out `oxc.path.tsgolint` and set `TSRS_LINT_RUN_EXTERNAL_CODE=1` as a user environment variable instead, then restart VS Code. If `.vscode/` is committed, workspace settings win over user settings, so remove that line from your local copy.
+
+To share the setup with your team, recommend the extensions and commit `.vscode/` (unignore it if your `.gitignore` excludes it):
+
+```jsonc
+// .vscode/extensions.json
+{
+  "recommendations": ["TypeScriptTeam.native-preview", "oxc.oxc-vscode", "sanity-io.vscode-sanity"],
+}
+```
+
+```gitignore
+# .gitignore
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tsrs-lint
+```
+
+`sanity-io.vscode-sanity` adds GROQ syntax highlighting, including in the [hover preview](#hover-preview). On the command line, the equivalents are `tsrs --noEmit --runExternalCode` for type-checking and `TSRS_LINT_RUN_EXTERNAL_CODE=1 oxlint` for linting.
+
+#### Troubleshooting
+
+- **`Invalid tsconfig: Content mappers require the '--runExternalCode' command line flag to be enabled`** comes from the Oxlint extension. Set `oxc.path.tsgolint` to the wrapper above (or set `TSRS_LINT_RUN_EXTERNAL_CODE=1` on Windows), make sure the script is executable and that `tsrs` is installed (the wrapper runs `node_modules/.bin/tsrs-lint`), then restart the Oxc server (or reload the window).
+- **`.groq` imports are untyped in the editor.** Check that the workspace is trusted, that you allowed the workspace TypeScript version, and that `js/ts.tsdk.path` points at TypeScript 7.1+.
 
 ## Usage
 
