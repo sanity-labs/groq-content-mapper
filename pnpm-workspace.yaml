@@ -15,7 +15,7 @@ catalog:
   fast-check: ^5.0.1
   get-tsconfig: ^4.14.8
   picomatch: ^4.0.7
-  ts-content-mapper: ^0.1.2
+  ts-content-mapper: ^0.2.0
   typescript: 7.1.2
 
 allowBuilds:
