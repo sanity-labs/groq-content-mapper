@@ -212,8 +212,8 @@ snapshots:
 					"version": "4.0.7",
 				},
 				"ts-content-mapper": {
-					"specifier": "^0.1.1",
-					"version": "0.1.1",
+					"specifier": "^0.1.2",
+					"version": "0.1.2",
 				},
 				"typescript": "7.1.2",
 			},
@@ -5862,8 +5862,8 @@ snapshots:
 			},
 		},
 
-		"ts-content-mapper@0.1.1": {
-			"integrity": "sha512-Lkci00riJ6+7cPxwhC6ENLTVEcT8vXb0zFeatJQ1fQInkcS0HWDyN/zE/SKWRxNHW7mev3OURfMUbUA+F3+WCA==",
+		"ts-content-mapper@0.1.2": {
+			"integrity": "sha512-CMTGsJ6ILNi9fPS1NxB3lwkmyEgyQDFSF6DMaiLqnQWqAsu8lrtzYIFEgVgSveZdpncQItb6kD3bpHfKmWLdlw==",
 			"engines": {"node": "^22.18.0 || >=24.11.0"},
 			"dependencies": {
 				"vscode-jsonrpc": "10.0.2",
