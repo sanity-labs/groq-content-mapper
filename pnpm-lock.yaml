@@ -296,8 +296,8 @@ snapshots:
 					"version": "0.3.25",
 				},
 				"tsdown": {
-					"specifier": "^0.23.11",
-					"version": "0.23.11",
+					"specifier": "^0.23.13",
+					"version": "0.23.13",
 				},
 				"typescript": "catalog:",
 				"vite": {
@@ -3756,7 +3756,7 @@ snapshots:
 				},
 				"tsdown": {
 					"specifier": "^0.23.0",
-					"version": "0.23.11",
+					"version": "0.23.13",
 				},
 				"typescript": {
 					"specifier": "6.x || 7.x",
@@ -5727,7 +5727,7 @@ snapshots:
 				},
 				"rolldown": {
 					"specifier": "^1.5.0",
-					"version": "1.5.1",
+					"version": "1.6.0",
 				},
 				"tsrs": {
 					"specifier": "~7.1.0",
@@ -6027,8 +6027,8 @@ snapshots:
 			},
 		},
 
-		"tsdown@0.23.11": {
-			"integrity": "sha512-xxQ5u3Lnn0l32cQ34RvQOeY6TBpkTnNkYWaSE72tM8GsiO9I2qILBqanHJauJpTe9H5jzcLfAED0HSVoifRDXw==",
+		"tsdown@0.23.13": {
+			"integrity": "sha512-7xwZtXbEtvHYRJw72asmg1y3Z4Yv+4g6j6ASt4lfudkyHYOBAXno7AgXxVZZtDV1VP2AesKEKpBsi3UE3rUgrg==",
 			"engines": {"node": "^22.18.0 || ^24.11.0 || >=26.0.0"},
 			"hasBin": true,
 			"peerDependencies": {
@@ -6037,11 +6037,11 @@ snapshots:
 					"optional": true,
 				},
 				"@tsdown/css": {
-					"specifier": "0.23.11",
+					"specifier": "0.23.13",
 					"optional": true,
 				},
 				"@tsdown/exe": {
-					"specifier": "0.23.11",
+					"specifier": "0.23.13",
 					"optional": true,
 				},
 				"@vitejs/devtools": {
@@ -6079,7 +6079,7 @@ snapshots:
 				"import-without-cache": "0.4.1",
 				"obug": "3.0.0",
 				"picomatch": "4.0.7",
-				"rolldown": "1.5.1",
+				"rolldown": "1.6.0",
 				"rolldown-plugin-dts": "0.31.3",
 				"tinyexec": "1.6.0",
 				"tinyglobby": "0.2.17",
