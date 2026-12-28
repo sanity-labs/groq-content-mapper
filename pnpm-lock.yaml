@@ -309,8 +309,8 @@ snapshots:
 					"version": "5.1.2",
 				},
 				"webpack": {
-					"specifier": "^5.114.1",
-					"version": "5.114.1",
+					"specifier": "^5.114.4",
+					"version": "5.114.4",
 				},
 			},
 		},
@@ -5291,7 +5291,7 @@ snapshots:
 				},
 				"webpack": {
 					"specifier": "^5.1.0",
-					"version": "5.114.1",
+					"version": "5.114.4",
 				},
 			},
 			"dependencies": {
@@ -5809,7 +5809,7 @@ snapshots:
 			"peerDependencies": {
 				"webpack": {
 					"specifier": "^5.0.0",
-					"version": "5.114.1",
+					"version": "5.114.4",
 					"optional": true,
 				},
 			},
@@ -6354,8 +6354,8 @@ snapshots:
 			"engines": {"node": ">=10.13.0"},
 		},
 
-		"webpack@5.114.1": {
-			"integrity": "sha512-4Qn2TjFK4qojchebykPuxbCMuivN1Ohzr7TtjfsnAsILgHoLBEhEXySI5TaHItJwJMpeyzXcMr889+tRVl5TSg==",
+		"webpack@5.114.4": {
+			"integrity": "sha512-GxrIRtYblZdYnP29h0N/WMG10+2E4vqrsEJV60VPKFitXF4xfUlFF4I9KZviOe1YzNHrIME4Q2N8tIfcCAWw4g==",
 			"engines": {"node": ">=10.13.0"},
 			"hasBin": true,
 			"peerDependencies": {
