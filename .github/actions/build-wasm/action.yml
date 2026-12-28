@@ -9,7 +9,7 @@ runs:
       working-directory: packages/groq-content-mapper/rust
     - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
       with:
-        tool: wasm-bindgen-cli@0.2.130
+        tool: wasm-bindgen-cli@0.2.131
     - run: cargo test
       shell: bash
       working-directory: packages/groq-content-mapper/rust
