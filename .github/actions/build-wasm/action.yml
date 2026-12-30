@@ -7,7 +7,7 @@ runs:
     - run: rustup toolchain install
       shell: bash
       working-directory: packages/groq-content-mapper/rust
-    - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
+    - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
       with:
         tool: wasm-bindgen-cli@0.2.131
     - run: cargo test
