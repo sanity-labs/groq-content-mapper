@@ -57,18 +57,19 @@ jobs:
             pnpm lint --fix || echo "::warning::pnpm lint --fix left errors; see CI on the PR."
             pnpm exec oxfmt
 
-      # pnpm/update has no outputs, so the PR is looked up by the head branch the action uses by default.
-      # Forks can use the same branch name, so their PRs are ignored.
+      # pnpm/update has no outputs, so the PR is looked up by the action's default head branch.
+      # Forks can use the same branch name, so their PRs are ignored. Auto-merge stays on when a
+      # later run updates the PR, so it is only enabled once.
       - name: Enable automerge on Pull Request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           BRANCH: chore/update-dependencies
         run: |
-          pr_number=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
-            --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
+          pr_number=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository,autoMergeRequest \
+            --jq 'map(select(.isCrossRepository == false and .autoMergeRequest == null)) | .[0].number // empty')
           if [ -z "$pr_number" ]; then
-            echo "No open update PR."
+            echo "No update PR that needs auto-merge enabled."
             exit 0
           fi
           gh pr merge --squash --auto "$pr_number"
