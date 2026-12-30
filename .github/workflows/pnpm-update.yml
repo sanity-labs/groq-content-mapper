@@ -1,0 +1,48 @@
+name: pnpm update
+
+# Runs alongside Renovate (renovate.yml): refreshes everything within the declared ranges,
+# transitive dependencies included, in a single PR.
+on:
+  schedule:
+    - cron: '0 5 * * 1-5' # Weekdays at 05:00 UTC (06:00 Europe/Oslo in winter)
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions:
+  contents: read # for checkout
+
+jobs:
+  update:
+    if: github.repository == 'sanity-labs/groq-content-mapper'
+    runs-on: ubuntu-latest
+    steps:
+      # PRs opened with GITHUB_TOKEN don't trigger CI, so the PR is opened with an app token.
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          app-id: ${{ secrets.ECOSPARK_APP_ID }}
+          private-key: ${{ secrets.ECOSPARK_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: pnpm/update@v0
+        env:
+          # Without this, `pnpm update` adds minimumReleaseAgeExclude entries for versions that are
+          # too new. Fail instead; a later run picks them up once they are old enough.
+          PNPM_CONFIG_MINIMUM_RELEASE_AGE_STRICT: 'true'
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          update-deps: ranges
+          changesets: true
+          commit-message: 'chore(deps): update dependencies (pnpm update)'
+          pr-title: 'chore(deps): update dependencies (pnpm update)'
+          # Lint errors that can't be fixed automatically should fail CI on the PR, not prevent it
+          # from being opened.
+          post-update: |
+            pnpm lint --fix || echo "::warning::pnpm lint --fix left errors; see CI on the PR."
+            pnpm exec oxfmt
