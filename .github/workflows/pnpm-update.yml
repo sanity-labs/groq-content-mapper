@@ -39,7 +39,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: pnpm/update@v0
+      - uses: pnpm/update@5bd0720faaf9d3a74c4f8363b069a602a532ac4b # v0.1.1
         env:
           # Unless strict is exactly 'true', `pnpm update` adds minimumReleaseAgeExclude entries for
           # versions that are too new. Fail instead; a later run picks them up once they are old
