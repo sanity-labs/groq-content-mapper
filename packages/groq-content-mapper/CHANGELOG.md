@@ -1,5 +1,11 @@
 # @sanity-labs/groq-content-mapper
 
+## 0.10.4
+
+### Patch Changes
+
+- [#249](https://github.com/sanity-labs/groq-content-mapper/pull/249) [`4a403ba`](https://github.com/sanity-labs/groq-content-mapper/commit/4a403baed9d7610070096a77ecfd9404c9e9d476) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Rebuild the published WebAssembly after Rust source or dependency changes.
+
 ## 0.10.3
 
 ### Patch Changes
