@@ -2540,7 +2540,7 @@ snapshots:
 				"@rushstack/terminal": "0.24.13",
 				"@rushstack/ts-command-line": "5.3.23",
 				"diff": "8.0.4",
-				"minimatch": "11.0.31",
+				"minimatch": "11.0.33",
 				"resolve": "1.22.14",
 				"semver": "7.7.4",
 				"source-map": "0.6.1",
@@ -5075,8 +5075,8 @@ snapshots:
 			"engines": {"node": ">= 0.6"},
 		},
 
-		"minimatch@11.0.31": {
-			"integrity": "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==",
+		"minimatch@11.0.33": {
+			"integrity": "sha512-c3tJtUdqWVMukGJK5Zuw5Ch4dWm3iUYV6+dnHEiAoXedMbXpXBJiP21ZOiUOlYQmsgvORlVZih5gVlDqGQ0ddw==",
 			"engines": {"node": "20 || >=22"},
 			"dependencies": {
 				"@isaacs/nonrecursive-glob-match": "1.1.15",
