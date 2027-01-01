@@ -4330,7 +4330,7 @@ snapshots:
 			"dependencies": {
 				"baseline-browser-mapping": "2.11.46",
 				"caniuse-lite": "1.0.30001835",
-				"electron-to-chromium": "1.5.516",
+				"electron-to-chromium": "1.5.517",
 				"node-releases": "2.0.71",
 				"update-browserslist-db": "1.4.1",
 			},
@@ -4447,8 +4447,8 @@ snapshots:
 			},
 		},
 
-		"electron-to-chromium@1.5.516": {
-			"integrity": "sha512-qcVQGedSRCTGwKH73iaJeqt8zolKv69/exvw/V3bQrXvsMdlHtN39bQyXd9VbiqnItnpdrpB4Bod6+YSJHIRXg==",
+		"electron-to-chromium@1.5.517": {
+			"integrity": "sha512-xLabu7/GolFWpERFLb/RNIVTAsOEmMfWHcCwFnv0I5yqs9O5FMpMxrmSiceqan+qmqLP9JxM9BLVB0TCzVGAqw==",
 		},
 
 		"empathic@2.1.0": {
